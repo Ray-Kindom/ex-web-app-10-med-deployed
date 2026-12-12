@@ -72,6 +72,17 @@ export const TopModuleNavBar: React.FC = () => {
     }).length;
   }, [personnelList, isBsm, assignedBty]);
 
+  const runningCourseCount = React.useMemo(() => {
+    return (personnelList || []).filter((p) => {
+      if (isBsm && assignedBty && p.battery !== assignedBty) return false;
+      return (
+        p.outOfUnitCategory === 'Course' ||
+        ((!p.outOfUnitCategory || p.outOfUnitCategory === 'Course') &&
+          (p.status === 'Course' || p.status === 'Course/Trg'))
+      );
+    }).length;
+  }, [personnelList, isBsm, assignedBty]);
+
   interface NavTab {
     id: string;
     label: string;
@@ -130,7 +141,7 @@ export const TopModuleNavBar: React.FC = () => {
       id: 'course_qualification',
       label: 'Course/Cdre Qual',
       icon: GraduationCap,
-      badge: 'Course',
+      badge: runningCourseCount > 0 ? `${runningCourseCount} Course` : 'Course',
       permissionKey: 'trg_state',
     },
     {

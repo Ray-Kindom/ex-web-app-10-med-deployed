@@ -38,8 +38,18 @@ import {
   RotateCcw,
   Check,
   Printer,
+  Clock,
+  FileSpreadsheet,
+  Users,
 } from 'lucide-react';
 import { exportCourseRosterToPdf } from '../utils/nominalExport';
+import { sortBySeniority } from '../utils/seniorityUtils';
+import {
+  parseRunningCourseDisplay,
+  RunningCourseDisplayItem,
+  exportRunningCourseRosterToPdf,
+  exportRunningCourseRosterToExcel,
+} from '../utils/runningCourseExport';
 
 interface CourseQualificationPageProps {
   onViewDossier: (person: Personnel) => void;
@@ -49,13 +59,22 @@ interface CourseQualificationPageProps {
 export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = ({
   onViewDossier,
 }) => {
-  const { personnelList, showNotification, isGuest, theme } = useApp();
+  const {
+    personnelList,
+    showNotification,
+    isGuest,
+    theme,
+    ranksList,
+    assignOutOfUnit,
+    cancelOutOfUnit,
+  } = useApp();
   const isLight = theme === 'light';
 
   // 1. Course Definitions (UI interface catalog, overridden/extended by Supabase `course_definitions` if present)
   const [courseDefinitions, setCourseDefinitions] = useState<CourseDefinition[]>(COURSE_DEFINITIONS);
   const [courseTypeOverrides, setCourseTypeOverrides] = useState<Record<string, CourseOrCadreType>>({});
-  const [activeDirectoryTab, setActiveDirectoryTab] = useState<CourseOrCadreType>('cadre');
+  const [activeDirectoryTab, setActiveDirectoryTab] = useState<CourseOrCadreType | 'running'>('cadre');
+  const [selectedRunningCourseFilter, setSelectedRunningCourseFilter] = useState<string>('__all__');
 
   // 2. Course Cadre records strictly from Supabase `course_cadre`
   const [courseRecords, setCourseRecords] = useState<CourseQualificationRecord[]>([]);
@@ -128,7 +147,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
 
   // Safeguard: keep selectedCourseId inside activeDirectoryTab when available
   useEffect(() => {
-    if (courseDefinitions.length === 0) return;
+    if (courseDefinitions.length === 0 || activeDirectoryTab === 'running') return;
     const inTab = courseDefinitions.filter(
       (c) => inferCourseType(c, courseTypeOverrides) === activeDirectoryTab
     );
@@ -183,6 +202,25 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
   // Inline Course Directory Item Editing State
   const [inlineEditingCourseId, setInlineEditingCourseId] = useState<string | null>(null);
   const [inlineCourseName, setInlineCourseName] = useState('');
+
+  // Inline Edit State for Personnel Currently on Course
+  const [inlineRunningPersonId, setInlineRunningPersonId] = useState<string | null>(null);
+  const [inlineRunningLocation, setInlineRunningLocation] = useState('');
+  const [inlineRunningStartDate, setInlineRunningStartDate] = useState('');
+  const [inlineRunningEndDate, setInlineRunningEndDate] = useState('');
+  const [inlineRunningAuthority, setInlineRunningAuthority] = useState('');
+  const [inlineRunningRemarks, setInlineRunningRemarks] = useState('');
+
+  // Assign Soldier to Running Course Modal State
+  const [isAssignCourseModalOpen, setIsAssignCourseModalOpen] = useState(false);
+  const [assignPersonId, setAssignPersonId] = useState('');
+  const [assignSearchQuery, setAssignSearchQuery] = useState('');
+  const [isAssignSearchFocused, setIsAssignSearchFocused] = useState(false);
+  const [assignCourseLocation, setAssignCourseLocation] = useState('');
+  const [assignStartDate, setAssignStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [assignEndDate, setAssignEndDate] = useState('');
+  const [assignAuthority, setAssignAuthority] = useState('');
+  const [assignRemarks, setAssignRemarks] = useState('');
 
   // Course Definition Edit / Create Modal State
   const [isCourseEditModalOpen, setIsCourseEditModalOpen] = useState(false);
@@ -291,6 +329,101 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
   const totalQualifications = useMemo(() => {
     return (Object.values(courseCounts) as number[]).reduce((a: number, b: number) => a + b, 0);
   }, [courseCounts]);
+
+  // All personnel currently on Course (live-synced with Parade State / Out Of Unit status)
+  const currentlyOnCourseList = useMemo<RunningCourseDisplayItem[]>(() => {
+    const raw = (personnelList || []).filter((p) => {
+      if (!p) return false;
+      const isCourse =
+        p.outOfUnitCategory === 'Course' ||
+        ((!p.outOfUnitCategory || p.outOfUnitCategory === 'Course') &&
+          (p.status === 'Course' || p.status === 'Course/Trg'));
+      return isCourse;
+    });
+    const sorted = sortBySeniority(raw, ranksList);
+    return sorted.map(parseRunningCourseDisplay);
+  }, [personnelList, ranksList]);
+
+  // Distinct active course titles for Left Panel grouping in 'running' tab
+  const runningCourseGroups = useMemo(() => {
+    const map = new Map<string, number>();
+    currentlyOnCourseList.forEach((item) => {
+      const key = item.courseTitle;
+      map.set(key, (map.get(key) || 0) + 1);
+    });
+    const groups = Array.from(map.entries()).map(([title, count]) => ({ title, count }));
+    if (!courseSearchQuery.trim()) return groups;
+    const q = courseSearchQuery.toLowerCase().trim();
+    return groups.filter((g) => g.title.toLowerCase().includes(q));
+  }, [currentlyOnCourseList, courseSearchQuery]);
+
+  // Filtered roster for 'Currently on Course' view
+  const runningCourseRoster = useMemo(() => {
+    let list = currentlyOnCourseList;
+    if (selectedRunningCourseFilter && selectedRunningCourseFilter !== '__all__') {
+      list = list.filter((item) => item.courseTitle === selectedRunningCourseFilter);
+    }
+    if (btyFilter !== 'All') {
+      list = list.filter((item) => matchesBatteryFilter(item.person.battery, btyFilter));
+    }
+    if (rosterSearch.trim()) {
+      const q = rosterSearch.toLowerCase().trim();
+      list = list.filter((item) => {
+        const p = item.person;
+        return (
+          (p.snkNo || '').toLowerCase().includes(q) ||
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.rk || '').toLowerCase().includes(q) ||
+          (p.trade || '').toLowerCase().includes(q) ||
+          (p.battery || '').toLowerCase().includes(q) ||
+          item.courseTitle.toLowerCase().includes(q) ||
+          item.institutionOrDetails.toLowerCase().includes(q) ||
+          item.scheduleText.toLowerCase().includes(q) ||
+          item.authority.toLowerCase().includes(q) ||
+          item.remarks.toLowerCase().includes(q)
+        );
+      });
+    }
+    return list;
+  }, [currentlyOnCourseList, selectedRunningCourseFilter, btyFilter, rosterSearch]);
+
+  const runningBtyCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      All: 0,
+      'HQ Bty': 0,
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      EME: 0,
+    };
+    const base =
+      selectedRunningCourseFilter && selectedRunningCourseFilter !== '__all__'
+        ? currentlyOnCourseList.filter((i) => i.courseTitle === selectedRunningCourseFilter)
+        : currentlyOnCourseList;
+    base.forEach((item) => {
+      counts.All++;
+      const norm = normalizeBattery(item.person.battery);
+      if (counts[norm] !== undefined) counts[norm]++;
+    });
+    return counts;
+  }, [currentlyOnCourseList, selectedRunningCourseFilter]);
+
+  const matchingAssignSoldiers = useMemo(() => {
+    const q = assignSearchQuery.toLowerCase().trim();
+    const eligible = (personnelList || []).filter((p) => {
+      if (!p) return false;
+      if (p.status === 'Civilian' || p.rk === 'Civilian') return false;
+      if (!q) return true;
+      return (
+        (p.snkNo || '').toLowerCase().includes(q) ||
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.rk || '').toLowerCase().includes(q) ||
+        (p.trade || '').toLowerCase().includes(q) ||
+        (p.battery || '').toLowerCase().includes(q)
+      );
+    });
+    return sortBySeniority(eligible, ranksList).slice(0, 10);
+  }, [personnelList, assignSearchQuery, ranksList]);
 
   // Selected Course Definition
   const currentCourseDef: CourseDefinition = useMemo(() => {
@@ -441,9 +574,15 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
     return { course, cadre };
   }, [courseDefinitions, courseTypeOverrides]);
 
-  const handleSwitchDirectoryTab = (tab: CourseOrCadreType) => {
+  const handleSwitchDirectoryTab = (tab: CourseOrCadreType | 'running') => {
     setActiveDirectoryTab(tab);
     setRosterSearch('');
+    setCourseSearchQuery('');
+    setIsPdfMenuOpen(false);
+    if (tab === 'running') {
+      setSelectedRunningCourseFilter('__all__');
+      return;
+    }
     const firstInTab = courseDefinitions.find(
       (c) => inferCourseType(c, courseTypeOverrides) === tab
     );
@@ -454,6 +593,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
 
   // Filtered Course Directory (filtered by active Course/Cadre tab + search query)
   const filteredCourses = useMemo(() => {
+    if (activeDirectoryTab === 'running') return [];
     const tabList = courseDefinitions.filter(
       (c) => inferCourseType(c, courseTypeOverrides) === activeDirectoryTab
     );
@@ -467,6 +607,146 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
         c.category.toLowerCase().includes(q)
     );
   }, [courseDefinitions, courseTypeOverrides, activeDirectoryTab, courseSearchQuery]);
+
+  // Handlers for Currently on Course management
+  const handleOpenAssignCourseModal = () => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে কোর্স অ্যাসাইন করা সম্ভব নয়।');
+      return;
+    }
+    setAssignPersonId('');
+    setAssignSearchQuery('');
+    setIsAssignSearchFocused(false);
+    setAssignCourseLocation('');
+    setAssignStartDate(new Date().toISOString().slice(0, 10));
+    setAssignEndDate('');
+    setAssignAuthority('');
+    setAssignRemarks('');
+    setIsAssignCourseModalOpen(true);
+  };
+
+  const handleSaveAssignRunningCourse = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন সংরক্ষণ করা যাবে না।');
+      return;
+    }
+    const person = personnelList.find((p) => p.id === assignPersonId);
+    if (!person) {
+      showNotification('অনুগ্রহ করে একজন সৈনিক/অফিসার নির্বাচন করুন।');
+      return;
+    }
+    if (!assignCourseLocation.trim()) {
+      showNotification('অনুগ্রহ করে কোর্স / ক্যাডারের নাম ও স্থান লিখুন।');
+      return;
+    }
+    assignOutOfUnit(person.id, 'Course', {
+      location: assignCourseLocation.trim(),
+      startDate: assignStartDate || undefined,
+      endDate: assignEndDate || undefined,
+      authority: assignAuthority.trim() || undefined,
+      remarks: assignRemarks.trim() || undefined,
+    });
+    setIsAssignCourseModalOpen(false);
+  };
+
+  const startInlineEditRunningCourse = (item: RunningCourseDisplayItem) => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে এন্ট্রি এডিট করা সম্ভব নয়।');
+      return;
+    }
+    const p = item.person;
+    setInlineRunningPersonId(p.id);
+    const rawLoc = (p.courseName || p.outOfUnitLocation || p.location || '').replace(/^Course\s*[:\-–•]\s*/i, '').trim();
+    setInlineRunningLocation(rawLoc || item.courseTitle);
+    setInlineRunningStartDate(item.startDate || '');
+    setInlineRunningEndDate(item.endDate || '');
+    setInlineRunningAuthority(item.authority || '');
+    setInlineRunningRemarks(item.remarks || '');
+  };
+
+  const saveInlineEditRunningCourse = (person: Personnel) => {
+    if (isGuest) return;
+    if (!inlineRunningLocation.trim()) {
+      showNotification('কোর্সের নাম / স্থান খালি রাখা যাবে না।');
+      return;
+    }
+    assignOutOfUnit(person.id, 'Course', {
+      location: inlineRunningLocation.trim(),
+      startDate: inlineRunningStartDate || undefined,
+      endDate: inlineRunningEndDate || undefined,
+      authority: inlineRunningAuthority.trim() || undefined,
+      remarks: inlineRunningRemarks.trim() || undefined,
+    });
+    setInlineRunningPersonId(null);
+  };
+
+  const handleReturnFromRunningCourse = (person: Personnel) => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে এই পরিবর্তন করা যাবে না।');
+      return;
+    }
+    if (
+      window.confirm(
+        `${formatRankTradeName(person.rk, person.trade, person.name)}-কে কোর্স থেকে ইউনিটে ফেরত (In Unit) করতে চান?`
+      )
+    ) {
+      cancelOutOfUnit(person.id);
+    }
+  };
+
+  const handleCompleteRunningCourseToQual = (item: RunningCourseDisplayItem) => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে কোয়ালিফিকেশন যুক্ত করা যাবে না।');
+      return;
+    }
+    const p = item.person;
+    const titleLower = item.courseTitle.toLowerCase();
+    const matchedDef = courseDefinitions.find(
+      (c) =>
+        c.name.toLowerCase().includes(titleLower) ||
+        c.bengaliName.toLowerCase().includes(titleLower) ||
+        c.shortCode.toLowerCase() === titleLower ||
+        titleLower.includes(c.shortCode.toLowerCase())
+    );
+    const targetDef = matchedDef || courseDefinitions[0] || COURSE_DEFINITIONS[0];
+    setEditingRecordId(null);
+    setFormCourseId(targetDef.id);
+    setFormSoldierSnk(p.snkNo);
+    setSoldierSearchQuery(`${p.snkNo} — ${formatRankTradeName(p.rk, p.trade, p.name)} (${p.battery})`);
+    setIsSoldierSearchFocused(false);
+    setFormDate(item.endDate || new Date().toISOString().slice(0, 10));
+    setFormLocation(item.institutionOrDetails || item.courseTitle || targetDef.defaultLocation);
+    setFormGrade('Qualified (Grade A)');
+    setFormAuthority(item.authority || '');
+    setFormRemarks(item.remarks || `${item.courseTitle} সম্পন্ন`);
+    setIsAddModalOpen(true);
+  };
+
+  const handleDownloadRunningPdf = async () => {
+    if (runningCourseRoster.length === 0) {
+      showNotification('প্রিন্ট করার মতো কোনো চলমান কোর্স সদস্য পাওয়া যায়নি।');
+      return;
+    }
+    await exportRunningCourseRosterToPdf(runningCourseRoster, {
+      batteryFilter: btyFilter,
+      selectedCourseFilter: selectedRunningCourseFilter,
+      searchQuery: rosterSearch,
+    });
+    showNotification(`বর্তমান চলমান কোর্স (${runningCourseRoster.length} জন) PDF ডাউনলোড হয়েছে।`);
+  };
+
+  const handleDownloadRunningExcel = () => {
+    if (runningCourseRoster.length === 0) {
+      showNotification('এক্সপোর্ট করার মতো কোনো চলমান কোর্স সদস্য পাওয়া যায়নি।');
+      return;
+    }
+    exportRunningCourseRosterToExcel(runningCourseRoster, {
+      batteryFilter: btyFilter,
+      selectedCourseFilter: selectedRunningCourseFilter,
+    });
+    showNotification(`বর্তমান চলমান কোর্স (${runningCourseRoster.length} জন) Excel ডাউনলোড হয়েছে।`);
+  };
 
   // Open Add Soldier Qualification Modal
   const handleOpenAddModal = (courseId?: string) => {
@@ -582,10 +862,14 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
     showNotification(`কোর্সের নাম সফলভাবে আপডেট করা হয়েছে: "${updatedCourse.name}"`);
   };
 
-  // Open New Course Modal
+  // Open New Course Modal (or Assign Running Course Modal when on Running tab)
   const handleOpenAddCourse = () => {
     if (isGuest) {
       showNotification('গেস্ট মোডে কোনো পরিবর্তন করা সম্ভব নয়।');
+      return;
+    }
+    if (activeDirectoryTab === 'running') {
+      handleOpenAssignCourseModal();
       return;
     }
     setIsCreatingNewCourse(true);
@@ -811,14 +1095,37 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               <h1 className={`text-lg font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
                 Course & Cadre Qualification
               </h1>
-              <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
-                isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-              }`}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeDirectoryTab === 'running') {
+                    handleSwitchDirectoryTab('cadre');
+                  }
+                }}
+                className={`text-xs font-mono font-bold px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                  isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                }`}
+              >
                 {totalQualifications} জন কোয়ালিফাইড
-              </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchDirectoryTab('running')}
+                className={`text-xs font-mono font-bold px-2.5 py-0.5 rounded border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  activeDirectoryTab === 'running'
+                    ? 'bg-amber-600 text-white border-amber-500 shadow-xs'
+                    : isLight
+                    ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+                    : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
+                }`}
+                title="বর্তমানে যারা কোর্স বা ক্যাডারে আছেন তাদের তালিকা দেখুন"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>{currentlyOnCourseList.length} জন এখন কোর্সে আছে</span>
+              </button>
             </div>
             <p className={`text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-              10 Medium Regiment Artillery — রেজিমেন্টাল কোর্স, ক্যাডার ও বিশেষজ্ঞ যোগ্যতার তালিকা
+              10 Medium Regiment Artillery — রেজিমেন্টাল কোর্স, ক্যাডার, চলমান কোর্স ও বিশেষজ্ঞ যোগ্যতার তালিকা
             </p>
           </div>
         </div>
@@ -850,10 +1157,16 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                 type="button"
                 onClick={handleOpenAddCourse}
                 className="px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors flex items-center gap-1 cursor-pointer shadow-xs"
-                title="নতুন কোর্স বা ক্যাডার তৈরি করুন"
+                title={activeDirectoryTab === 'running' ? 'কোনো সদস্যকে চলমান কোর্সে পাঠান' : 'নতুন কোর্স বা ক্যাডার তৈরি করুন'}
               >
                 <Plus className="w-3 h-3" />
-                <span>{activeDirectoryTab === 'cadre' ? 'নতুন ক্যাডার' : 'নতুন কোর্স'}</span>
+                <span>
+                  {activeDirectoryTab === 'running'
+                    ? 'কোর্সে পাঠান'
+                    : activeDirectoryTab === 'cadre'
+                    ? 'নতুন ক্যাডার'
+                    : 'নতুন কোর্স'}
+                </span>
               </button>
               <button
                 type="button"
@@ -870,16 +1183,16 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
             </div>
           </div>
 
-          {/* Two Toggle Buttons: Course (কোর্স) & Cadre (ক্যাডার) */}
+          {/* Three Toggle Buttons: Course (কোর্স), Cadre (ক্যাডার) & Currently on Course (চলমান) */}
           <div
-            className={`grid grid-cols-2 gap-1.5 p-1 rounded-lg border ${
+            className={`grid grid-cols-3 gap-1 p-1 rounded-lg border ${
               isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
             }`}
           >
             <button
               type="button"
               onClick={() => handleSwitchDirectoryTab('course')}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                 activeDirectoryTab === 'course'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : isLight
@@ -887,9 +1200,9 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <span>কোর্স (Course)</span>
+              <span>কোর্স</span>
               <span
-                className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                className={`text-[10px] font-mono px-1 py-0.5 rounded ${
                   activeDirectoryTab === 'course'
                     ? 'bg-emerald-700/80 text-emerald-50'
                     : isLight
@@ -904,7 +1217,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
             <button
               type="button"
               onClick={() => handleSwitchDirectoryTab('cadre')}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                 activeDirectoryTab === 'cadre'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : isLight
@@ -912,9 +1225,9 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <span>ক্যাডার (Cadre)</span>
+              <span>ক্যাডার</span>
               <span
-                className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                className={`text-[10px] font-mono px-1 py-0.5 rounded ${
                   activeDirectoryTab === 'cadre'
                     ? 'bg-emerald-700/80 text-emerald-50'
                     : isLight
@@ -925,6 +1238,32 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                 {courseTypeCounts.cadre}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => handleSwitchDirectoryTab('running')}
+              className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                activeDirectoryTab === 'running'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : isLight
+                  ? 'text-amber-800 hover:text-amber-950 hover:bg-amber-50'
+                  : 'text-amber-300 hover:text-amber-200 hover:bg-amber-950/50'
+              }`}
+              title="এখন যারা কোর্সে আছে"
+            >
+              <span>চলমান</span>
+              <span
+                className={`text-[10px] font-mono px-1 py-0.5 rounded ${
+                  activeDirectoryTab === 'running'
+                    ? 'bg-amber-700/80 text-amber-50'
+                    : isLight
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {currentlyOnCourseList.length}
+              </span>
+            </button>
           </div>
 
           {/* Mobile Course Dropdown Selector (< lg) */}
@@ -933,33 +1272,60 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               type="button"
               onClick={() => setIsMobileCourseDropdownOpen((prev) => !prev)}
               className={`w-full p-2.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                isLight
+                activeDirectoryTab === 'running'
+                  ? isLight
+                    ? 'bg-amber-50/80 border-amber-500/60 text-slate-900'
+                    : 'bg-slate-950 border-amber-500/50 text-white'
+                  : isLight
                   ? 'bg-emerald-50/70 border-emerald-500/60 text-slate-900'
                   : 'bg-slate-950 border-emerald-500/50 text-white'
               }`}
             >
               <div className="min-w-0 flex-1">
-                <div className={`text-xs font-bold truncate ${isLight ? 'text-emerald-900' : 'text-emerald-400'}`}>
-                  {currentCourseDef.name}
+                <div
+                  className={`text-xs font-bold truncate ${
+                    activeDirectoryTab === 'running'
+                      ? isLight
+                        ? 'text-amber-900'
+                        : 'text-amber-400'
+                      : isLight
+                      ? 'text-emerald-900'
+                      : 'text-emerald-400'
+                  }`}
+                >
+                  {activeDirectoryTab === 'running'
+                    ? selectedRunningCourseFilter === '__all__'
+                      ? 'সকল চলমান কোর্স / ক্যাডার (এখন কোর্সে আছে)'
+                      : selectedRunningCourseFilter
+                    : currentCourseDef.name}
                 </div>
                 <div className={`text-[10px] truncate mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                  {currentCourseDef.bengaliName}
+                  {activeDirectoryTab === 'running'
+                    ? 'ইউনিট ডাটাবেস অনুযায়ী বর্তমানে কোর্সে নিয়োজিত'
+                    : currentCourseDef.bengaliName}
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <span
                   className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
-                    isLight
+                    activeDirectoryTab === 'running'
+                      ? isLight
+                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      : isLight
                       ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
                       : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   }`}
                 >
-                  {courseCounts[currentCourseDef.id] || 0} জন
+                  {activeDirectoryTab === 'running'
+                    ? runningCourseRoster.length
+                    : courseCounts[currentCourseDef.id] || 0}{' '}
+                  জন
                 </span>
                 <ChevronDown
-                  className={`w-4 h-4 text-emerald-500 transition-transform ${
-                    isMobileCourseDropdownOpen ? 'rotate-180' : ''
-                  }`}
+                  className={`w-4 h-4 transition-transform ${
+                    activeDirectoryTab === 'running' ? 'text-amber-500' : 'text-emerald-500'
+                  } ${isMobileCourseDropdownOpen ? 'rotate-180' : ''}`}
                 />
               </div>
             </button>
@@ -986,7 +1352,54 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                 </div>
 
                 <div className="space-y-1 max-h-64 overflow-y-auto pr-0.5">
-                  {filteredCourses.map((c) => {
+                  {activeDirectoryTab === 'running' ? (
+                    <>
+                      <div
+                        onClick={() => {
+                          setSelectedRunningCourseFilter('__all__');
+                          setIsMobileCourseDropdownOpen(false);
+                        }}
+                        className={`p-2 rounded-lg border cursor-pointer flex items-center justify-between gap-2 ${
+                          selectedRunningCourseFilter === '__all__'
+                            ? isLight
+                              ? 'bg-amber-50 border-amber-500'
+                              : 'bg-slate-800 border-amber-500/70'
+                            : isLight
+                            ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                            : 'bg-slate-900/70 border-slate-800 hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold truncate">সকল চলমান কোর্স / ক্যাডার</div>
+                        <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500">
+                          {currentlyOnCourseList.length} জন
+                        </span>
+                      </div>
+                      {runningCourseGroups.map((g) => (
+                        <div
+                          key={g.title}
+                          onClick={() => {
+                            setSelectedRunningCourseFilter(g.title);
+                            setIsMobileCourseDropdownOpen(false);
+                          }}
+                          className={`p-2 rounded-lg border cursor-pointer flex items-center justify-between gap-2 ${
+                            selectedRunningCourseFilter === g.title
+                              ? isLight
+                                ? 'bg-amber-50 border-amber-500'
+                                : 'bg-slate-800 border-amber-500/70'
+                              : isLight
+                              ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                              : 'bg-slate-900/70 border-slate-800 hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold truncate">{g.title}</div>
+                          <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-500/15">
+                            {g.count} জন
+                          </span>
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    filteredCourses.map((c) => {
                     const count = courseCounts[c.id] || 0;
                     const isSelected = selectedCourseId === c.id;
 
@@ -1114,7 +1527,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         </div>
                       </div>
                     );
-                  })}
+                  }))}
                 </div>
               </div>
             )}
@@ -1127,7 +1540,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} />
               <input
                 type="text"
-                placeholder="কোর্সের নাম বা কোড লিখুন..."
+                placeholder={activeDirectoryTab === 'running' ? 'চলমান কোর্সের নাম লিখুন...' : 'কোর্সের নাম বা কোড লিখুন...'}
                 value={courseSearchQuery}
                 onChange={(e) => setCourseSearchQuery(e.target.value)}
                 className={`w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 ${
@@ -1140,7 +1553,119 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
 
             {/* Course Items */}
             <div className="space-y-1.5 max-h-[620px] overflow-y-auto pr-0.5 scrollbar-thin">
-              {filteredCourses.map((c) => {
+              {activeDirectoryTab === 'running' ? (
+                <>
+                  <div
+                    onClick={() => {
+                      setSelectedRunningCourseFilter('__all__');
+                      setRosterSearch('');
+                    }}
+                    className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      selectedRunningCourseFilter === '__all__'
+                        ? isLight
+                          ? 'bg-amber-50 border-amber-500 shadow-xs'
+                          : 'bg-slate-800 border-amber-500/70 shadow-xs'
+                        : isLight
+                        ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`text-xs font-bold truncate ${
+                          selectedRunningCourseFilter === '__all__'
+                            ? isLight
+                              ? 'text-amber-900'
+                              : 'text-amber-300'
+                            : isLight
+                            ? 'text-slate-900'
+                            : 'text-white'
+                        }`}
+                      >
+                        সকল চলমান কোর্স / ক্যাডার
+                      </div>
+                      <div className={`text-[10px] truncate mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                        যারা এখন কোর্সে আছে (সকল তালিকা)
+                      </div>
+                    </div>
+                    <span
+                      className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
+                        selectedRunningCourseFilter === '__all__'
+                          ? isLight
+                            ? 'bg-amber-100 text-amber-900 border-amber-300'
+                            : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                          : isLight
+                          ? 'bg-white text-slate-700 border-slate-200'
+                          : 'bg-slate-900 text-slate-300 border-slate-800'
+                      }`}
+                    >
+                      {currentlyOnCourseList.length} জন
+                    </span>
+                  </div>
+
+                  {runningCourseGroups.map((g) => {
+                    const isSelected = selectedRunningCourseFilter === g.title;
+                    return (
+                      <div
+                        key={g.title}
+                        onClick={() => {
+                          setSelectedRunningCourseFilter(g.title);
+                          setRosterSearch('');
+                        }}
+                        className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          isSelected
+                            ? isLight
+                              ? 'bg-amber-50 border-amber-500 shadow-xs'
+                              : 'bg-slate-800 border-amber-500/70 shadow-xs'
+                            : isLight
+                            ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                            : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-xs font-semibold truncate ${
+                              isSelected
+                                ? isLight
+                                  ? 'text-amber-900 font-bold'
+                                  : 'text-amber-300 font-bold'
+                                : isLight
+                                ? 'text-slate-900'
+                                : 'text-white'
+                            }`}
+                          >
+                            {g.title}
+                          </div>
+                          <div className={`text-[10px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                            চলমান কোর্স / ক্যাডার
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
+                              isSelected
+                                ? isLight
+                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                : isLight
+                                ? 'bg-white text-slate-700 border-slate-200'
+                                : 'bg-slate-900 text-slate-300 border-slate-800'
+                            }`}
+                          >
+                            {g.count} জন
+                          </span>
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 transition-transform ${
+                              isSelected ? 'text-amber-500 translate-x-0.5' : isLight ? 'text-slate-400' : 'text-slate-600'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              ) : (
+                filteredCourses.map((c) => {
                 const count = courseCounts[c.id] || 0;
                 const isSelected = selectedCourseId === c.id;
 
@@ -1275,16 +1800,370 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     </div>
                   </div>
                 );
-              })}
+              }))}
             </div>
           </div>
         </div>
 
-        {/* Right Panel: Who completed the selected course (with when & where) */}
+        {/* Right Panel: Either Currently on Course List OR Selected Qualified Course Roster */}
         <div className={`lg:col-span-8 border rounded-xl p-4 space-y-4 ${
           isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-900 border-slate-800'
         }`}>
-          {/* Header of Selected Course */}
+          {activeDirectoryTab === 'running' ? (
+            <>
+              {/* Header of Currently on Course */}
+              <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      {selectedRunningCourseFilter === '__all__'
+                        ? 'যারা এখন কোর্সে আছে (চলমান তালিকা)'
+                        : selectedRunningCourseFilter}
+                    </h3>
+                    <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
+                      isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    }`}>
+                      {runningCourseRoster.length} জন এখন কোর্সে আছে
+                    </span>
+                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                      isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-200' : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                    }`}>
+                      Live Unit DB
+                    </span>
+                  </div>
+                  <p className={`text-xs mt-1 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                    ইউনিটের মূল ডাটাবেস ও প্যারেড স্টেট অনুযায়ী বর্তমানে বিভিন্ন কোর্স/ক্যাডারে নিয়োজিত সদস্যদের সিনিয়রিটি তালিকা
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleDownloadRunningPdf}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 shadow-xs cursor-pointer ${
+                      isLight
+                        ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                    }`}
+                  >
+                    <Printer className="w-3.5 h-3.5 text-rose-500" />
+                    <span>PDF প্রিন্ট</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadRunningExcel}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 shadow-xs cursor-pointer ${
+                      isLight
+                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : 'bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300 border-emerald-500/40'
+                    }`}
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Excel</span>
+                  </button>
+                  {!isGuest && (
+                    <button
+                      type="button"
+                      onClick={handleOpenAssignCourseModal}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>কোর্সে পাঠান</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Filter and Search Bar */}
+              <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-2.5 rounded-lg border ${
+                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'
+              }`}>
+                <div className="flex items-center gap-1 text-xs flex-wrap">
+                  {(['All', 'HQ Bty', 'P Bty', 'Q Bty', 'R Bty', 'EME'] as const).map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => setBtyFilter(b)}
+                      className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                        btyFilter === b
+                          ? 'bg-amber-600 text-white font-semibold'
+                          : isLight
+                          ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <span>{b === 'All' ? 'সব' : b.replace(' Bty', '')}</span>
+                      <span className={`text-[10px] font-mono ${btyFilter === b ? 'text-amber-100' : 'opacity-70'}`}>
+                        ({runningBtyCounts[b] || 0})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative">
+                  <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} />
+                  <input
+                    type="text"
+                    placeholder="সেনা নং, নাম বা কোর্স খুঁজুন..."
+                    value={rosterSearch}
+                    onChange={(e) => setRosterSearch(e.target.value)}
+                    className={`pl-8 pr-2.5 py-1 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full sm:w-56 ${
+                      isLight
+                        ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                        : 'bg-slate-900 border-slate-800 text-slate-200 placeholder-slate-500'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {/* Currently on Course Table */}
+              {runningCourseRoster.length === 0 ? (
+                <div className="py-12 text-center space-y-2.5">
+                  <div className={`w-10 h-10 mx-auto rounded-lg flex items-center justify-center ${
+                    isLight ? 'bg-slate-100 text-slate-400' : 'bg-slate-800 text-slate-500'
+                  }`}>
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <p className={`text-xs font-medium ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    এই ফিল্টারে বর্তমানে কোনো সদস্য কোর্সে নেই।
+                  </p>
+                  {(btyFilter !== 'All' || rosterSearch.trim() || selectedRunningCourseFilter !== '__all__') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBtyFilter('All');
+                        setRosterSearch('');
+                        setSelectedRunningCourseFilter('__all__');
+                      }}
+                      className="px-3 py-1 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors cursor-pointer"
+                    >
+                      ফিল্টার রিসেট করুন
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className={`overflow-x-auto rounded-lg border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className={`border-b text-[11px] uppercase tracking-wider font-mono ${
+                        isLight ? 'border-slate-200 bg-slate-100 text-slate-700' : 'border-slate-800 bg-slate-950/70 text-slate-400'
+                      }`}>
+                        <th className="py-2.5 px-3 w-10 text-center">#</th>
+                        <th className="py-2.5 px-3">সেনা নং</th>
+                        <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
+                        <th className="py-2.5 px-3">ব্যাটারী</th>
+                        <th className="py-2.5 px-3">চলমান কোর্স / ক্যাডার ও স্থান</th>
+                        <th className="py-2.5 px-3">তারিখ / সময়কাল</th>
+                        <th className="py-2.5 px-3">অথরিটি / মন্তব্য</th>
+                        <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
+                      </tr>
+                    </thead>
+                    <tbody className={`divide-y ${isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'}`}>
+                      {runningCourseRoster.map((item, idx) => {
+                        const p = item.person;
+                        const isInlineEditing = inlineRunningPersonId === p.id;
+
+                        if (isInlineEditing) {
+                          return (
+                            <tr
+                              key={p.id}
+                              className={
+                                isLight
+                                  ? 'bg-amber-50 border-y border-amber-300 shadow-inner'
+                                  : 'bg-amber-950/40 border-y border-amber-500/60 shadow-inner'
+                              }
+                            >
+                              <td className="py-2 px-3 text-center font-mono text-[11px]">{idx + 1}</td>
+                              <td className="py-2 px-3 font-mono font-bold whitespace-nowrap">{p.snkNo}</td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <div className="flex items-center gap-2">
+                                  <RankBadge rank={p.rk} trade={p.trade} size="sm" />
+                                  <span className="font-semibold">{p.name}</span>
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap font-mono">{p.battery}</td>
+                              <td className="py-1.5 px-2">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={inlineRunningLocation}
+                                  onChange={(e) => setInlineRunningLocation(e.target.value)}
+                                  placeholder="কোর্স ও প্রতিষ্ঠান"
+                                  className={`w-full min-w-[180px] border border-amber-500 rounded px-2 py-1 text-xs focus:outline-none ${
+                                    isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                  }`}
+                                />
+                              </td>
+                              <td className="py-1.5 px-2">
+                                <div className="flex flex-col gap-1 min-w-[130px]">
+                                  <input
+                                    type="date"
+                                    value={inlineRunningStartDate}
+                                    onChange={(e) => setInlineRunningStartDate(e.target.value)}
+                                    className={`border border-amber-500 rounded px-1.5 py-0.5 text-[11px] font-mono ${
+                                      isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                    }`}
+                                  />
+                                  <input
+                                    type="date"
+                                    value={inlineRunningEndDate}
+                                    onChange={(e) => setInlineRunningEndDate(e.target.value)}
+                                    className={`border border-amber-500 rounded px-1.5 py-0.5 text-[11px] font-mono ${
+                                      isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                    }`}
+                                  />
+                                </div>
+                              </td>
+                              <td className="py-1.5 px-2">
+                                <div className="flex flex-col gap-1 min-w-[130px]">
+                                  <input
+                                    type="text"
+                                    value={inlineRunningAuthority}
+                                    onChange={(e) => setInlineRunningAuthority(e.target.value)}
+                                    placeholder="অথরিটি"
+                                    className={`border border-amber-500 rounded px-2 py-0.5 text-[11px] ${
+                                      isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                    }`}
+                                  />
+                                  <input
+                                    type="text"
+                                    value={inlineRunningRemarks}
+                                    onChange={(e) => setInlineRunningRemarks(e.target.value)}
+                                    placeholder="মন্তব্য"
+                                    className={`border border-amber-500 rounded px-2 py-0.5 text-[11px] ${
+                                      isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                    }`}
+                                  />
+                                </div>
+                              </td>
+                              <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                                <div className="flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => saveInlineEditRunningCourse(p)}
+                                    title="সংরক্ষণ করুন"
+                                    className="p-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInlineRunningPersonId(null)}
+                                    title="বাতিল"
+                                    className={`p-1.5 rounded cursor-pointer ${
+                                      isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-700' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                                    }`}
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        return (
+                          <tr
+                            key={p.id}
+                            className={`transition-colors ${isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}`}
+                          >
+                            <td className="py-2.5 px-3 text-center font-mono text-[11px] text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
+                              {p.snkNo}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <RankBadge rank={p.rk} trade={p.trade} size="sm" />
+                                <button
+                                  type="button"
+                                  onClick={() => onViewDossier(p)}
+                                  className={`font-medium hover:underline cursor-pointer text-left transition-colors ${
+                                    isLight ? 'text-slate-900 hover:text-amber-700' : 'text-white hover:text-amber-300'
+                                  }`}
+                                  title="ক্লিক করে ডসিয়ার দেখুন"
+                                >
+                                  {p.name}
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-mono border ${
+                                isLight
+                                  ? 'bg-slate-100 text-slate-800 border-slate-300'
+                                  : 'bg-slate-800 text-slate-300 border-slate-700'
+                              }`}>
+                                {p.battery}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className={`font-semibold text-xs ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                {item.courseTitle}
+                              </div>
+                              {item.institutionOrDetails && (
+                                <div className={`flex items-center gap-1 text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                  <MapPin className="w-3 h-3 shrink-0" />
+                                  <span>{item.institutionOrDetails}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className={`inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded border ${
+                                isLight
+                                  ? 'bg-cyan-50 text-cyan-900 border-cyan-200'
+                                  : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                              }`}>
+                                <Calendar className="w-3 h-3 shrink-0" />
+                                <span>{item.scheduleText || 'চলমান'}</span>
+                              </span>
+                            </td>
+                            <td className={`py-2.5 px-3 text-[11px] max-w-[180px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                              {[item.authority, item.remarks].filter(Boolean).join(' • ') || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              {!isGuest ? (
+                                <div className="flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCompleteRunningCourseToQual(item)}
+                                    className="p-1.5 rounded hover:bg-emerald-500/20 text-emerald-500 hover:text-emerald-400 transition-colors cursor-pointer"
+                                    title="সম্পন্ন/উত্তীর্ণ রেকর্ড যুক্ত করুন"
+                                  >
+                                    <Award className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => startInlineEditRunningCourse(item)}
+                                    className="p-1.5 rounded hover:bg-amber-500/20 text-slate-500 hover:text-amber-400 transition-colors cursor-pointer"
+                                    title="তথ্য এডিট করুন"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturnFromRunningCourse(p)}
+                                    className="p-1.5 rounded hover:bg-cyan-500/20 text-slate-500 hover:text-cyan-400 transition-colors cursor-pointer"
+                                    title="কোর্স শেষে ইউনিটে ফেরত আনুন"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-slate-500 text-xs">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Header of Selected Course */}
           <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1830,6 +2709,8 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               </table>
             </div>
           )}
+            </>
+          )}
         </div>
       </div>
 
@@ -2191,6 +3072,181 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     </span>
                   </button>
                 </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Assign Personnel to Currently Running Course Modal */}
+      {isAssignCourseModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className={`relative w-full max-w-md max-h-[90vh] overflow-y-auto border rounded-xl shadow-2xl p-5 space-y-4 ${
+            isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-slate-800 text-white'
+          }`}>
+            <div className={`flex items-center justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Clock className="w-4 h-4 text-amber-500" />
+                <span>সদস্যকে চলমান কোর্সে যুক্ত করুন</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsAssignCourseModalOpen(false)}
+                className={`p-1 rounded cursor-pointer ${isLight ? 'text-slate-500 hover:bg-slate-100' : 'text-slate-400 hover:bg-slate-800'}`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAssignRunningCourse} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">সদস্য নির্বাচন করুন (সার্চ) *</label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={assignSearchQuery}
+                    onChange={(e) => {
+                      setAssignSearchQuery(e.target.value);
+                      setIsAssignSearchFocused(true);
+                    }}
+                    onFocus={() => setIsAssignSearchFocused(true)}
+                    placeholder="সেনা নং, পদবি বা নাম লিখুন..."
+                    className={`w-full pl-8 pr-8 py-2 rounded-lg border focus:outline-none focus:border-amber-500 ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-900'
+                        : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                  {assignSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssignSearchQuery('');
+                        setAssignPersonId('');
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {isAssignSearchFocused && (
+                    <div className={`absolute left-0 right-0 top-full mt-1 border divide-y rounded-xl z-30 max-h-52 overflow-y-auto shadow-2xl ${
+                      isLight ? 'bg-white border-slate-200 divide-slate-100' : 'bg-slate-900 border-slate-700 divide-slate-800'
+                    }`}>
+                      {matchingAssignSoldiers.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setAssignPersonId(p.id);
+                            setAssignSearchQuery(`${p.snkNo} — ${formatRankTradeName(p.rk, p.trade, p.name)} (${p.battery})`);
+                            setIsAssignSearchFocused(false);
+                          }}
+                          className={`w-full p-2 text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                            isLight ? 'hover:bg-amber-50' : 'hover:bg-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono font-bold text-amber-500 shrink-0">{p.snkNo}</span>
+                            <span className="truncate font-medium">{formatRankTradeName(p.rk, p.trade, p.name)}</span>
+                          </div>
+                          <span className="text-[10px] font-mono opacity-75 shrink-0">{p.battery}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">কোর্স / ক্যাডারের নাম ও প্রতিষ্ঠান *</label>
+                <input
+                  type="text"
+                  list="running-course-name-suggestions"
+                  value={assignCourseLocation}
+                  onChange={(e) => setAssignCourseLocation(e.target.value)}
+                  placeholder="যেমন: JNGSC (AC&S, Halishahar) বা বিটিটি (ডিএমটি)"
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                  }`}
+                  required
+                />
+                <datalist id="running-course-name-suggestions">
+                  {courseDefinitions.map((c) => (
+                    <option key={c.id} value={`${c.name} (${c.defaultLocation})`} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold mb-1">শুরুর তারিখ</label>
+                  <input
+                    type="date"
+                    value={assignStartDate}
+                    onChange={(e) => setAssignStartDate(e.target.value)}
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">সমাপ্তির তারিখ (ঐচ্ছিক)</label>
+                  <input
+                    type="date"
+                    value={assignEndDate}
+                    onChange={(e) => setAssignEndDate(e.target.value)}
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">অথরিটি / আদেশ (ঐচ্ছিক)</label>
+                <input
+                  type="text"
+                  value={assignAuthority}
+                  onChange={(e) => setAssignAuthority(e.target.value)}
+                  placeholder="e.g. AHQ Trg Letter / Unit Part II Order"
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">মন্তব্য (ঐচ্ছিক)</label>
+                <input
+                  type="text"
+                  value={assignRemarks}
+                  onChange={(e) => setAssignRemarks(e.target.value)}
+                  placeholder="মন্তব্য লিখুন..."
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                  }`}
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAssignCourseModalOpen(false)}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                    isLight ? 'bg-slate-200 text-slate-700 hover:bg-slate-300' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer shadow-sm"
+                >
+                  কোর্সে যুক্ত করুন
+                </button>
               </div>
             </form>
           </div>

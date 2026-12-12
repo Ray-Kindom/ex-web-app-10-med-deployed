@@ -1,6 +1,16 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { Battery, Personnel, normalizeBattery, matchesBatteryFilter, formatRankTradeName } from '../types';
+import {
+  Battery,
+  Personnel,
+  normalizeBattery,
+  matchesBatteryFilter,
+  formatRankTradeName,
+  isOfficerRank,
+  isNCERank,
+  isNCURank,
+} from '../types';
+import { sortBySeniority } from '../utils/seniorityUtils';
 import { RankBadge } from '../components/common/RankBadge';
 import {
   TrgModuleType,
@@ -27,13 +37,74 @@ import {
   upsertTrgModuleToSupabase,
   renameTrgModuleRecordsInSupabase,
   deleteTrgModuleFromSupabase,
+  fetchRetStateFromSupabase,
+  saveRetStateToSupabase,
+  fetchIpftStateFromSupabase,
+  saveIpftStateToSupabase,
 } from '../lib/supabase';
+import {
+  RET_BATTERY_ORDER,
+  RET_MATRIX_COLUMN_META,
+  RetBatteryKey,
+  RetBatteryRow,
+  RetMatrixColumnKey,
+  RetNonAttendedEntry,
+  RetYearStateSnapshot,
+  INITIAL_RET_STATE_2026,
+  buildRetBanglaRankTrade,
+  buildRetRowsFromLiveDatabase,
+  computeRetRow,
+  computeRetTotalRow,
+  createEmptyRetYearState,
+  formatRetDateDDMMYYYY,
+  getRetBanglaBattery,
+  inferRetBanglaLocation,
+  isExplicitOver45Personnel,
+  padRetTwoDigits,
+} from '../data/retStateSeedData';
+import {
+  IPFT_BATTERY_ORDER,
+  IPFT_MATRIX_COLUMN_META,
+  IpftBatteryKey,
+  IpftBatteryRow,
+  IpftBiannualStateSnapshot,
+  IpftFailedEntry,
+  IpftMatrixColumnKey,
+  IpftNonAttendedEntry,
+  INITIAL_IPFT_STATE_2026_2ND,
+  buildIpftBanglaSectionTitles,
+  buildIpftRowsFromLiveDatabase,
+  computeIpftRow,
+  computeIpftTotalRow,
+  createEmptyIpftBiannualState,
+  formatIpftDateDDMMYYYY,
+  getIpftBanglaBattery,
+  isExplicitCatCPersonnel,
+  padIpftTwoDigits,
+} from '../data/ipftStateSeedData';
+import { toBanglaDigits } from '../data/familyManSeedData';
+import { RetStatePrintSheet } from '../components/trg/RetStatePrintSheet';
+import { IpftStatePrintSheet } from '../components/trg/IpftStatePrintSheet';
+import {
+  downloadRetStatePdf,
+  downloadRetStateExcel,
+  downloadRetCategoryNominalPdf,
+  downloadRetCategoryNominalExcel,
+} from '../utils/retStateExport';
+import {
+  downloadIpftStatePdf,
+  downloadIpftStateExcel,
+  downloadIpftCategoryNominalPdf,
+  downloadIpftCategoryNominalExcel,
+} from '../utils/ipftStateExport';
 import {
   Target,
   Search,
   Plus,
   X,
   Printer,
+  Download,
+  FileSpreadsheet,
   Trash2,
   Edit3,
   Calendar,
@@ -123,8 +194,20 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [tableMissing, setTableMissing] = useState(false);
 
+  const [retStateByYear, setRetStateByYear] = useState<Record<string, RetYearStateSnapshot>>({
+    '2026': INITIAL_RET_STATE_2026,
+  });
+
+  const [ipftStateByKey, setIpftStateByKey] = useState<Record<string, IpftBiannualStateSnapshot>>({
+    '2026::2nd Biannual': INITIAL_IPFT_STATE_2026_2ND,
+  });
+
   const loadFromSupabase = useCallback(async () => {
-    const res = await fetchTrgStateFromSupabase();
+    const [res, retRes, ipftRes] = await Promise.all([
+      fetchTrgStateFromSupabase(),
+      fetchRetStateFromSupabase(),
+      fetchIpftStateFromSupabase(),
+    ]);
     if (res.success) {
       setRecords(res.records);
       setBoardDefs(res.boardDefs || []);
@@ -135,6 +218,30 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       setBoardDefs([]);
       setCustomModuleDefs([]);
       setTableMissing(true);
+    }
+    if (retRes.success) {
+      if (retRes.statesByYear && Object.keys(retRes.statesByYear).length > 0) {
+        setRetStateByYear({
+          '2026': INITIAL_RET_STATE_2026,
+          ...retRes.statesByYear,
+        });
+      } else {
+        const seeded = { '2026': INITIAL_RET_STATE_2026 };
+        setRetStateByYear(seeded);
+        saveRetStateToSupabase(seeded).catch(() => {});
+      }
+    }
+    if (ipftRes.success) {
+      if (ipftRes.statesByKey && Object.keys(ipftRes.statesByKey).length > 0) {
+        setIpftStateByKey({
+          '2026::2nd Biannual': INITIAL_IPFT_STATE_2026_2ND,
+          ...ipftRes.statesByKey,
+        });
+      } else {
+        const seededIpft = { '2026::2nd Biannual': INITIAL_IPFT_STATE_2026_2ND };
+        setIpftStateByKey(seededIpft);
+        saveIpftStateToSupabase(seededIpft).catch(() => {});
+      }
     }
     setIsLoading(false);
   }, []);
@@ -209,19 +316,110 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
   const [gradeFilter, setGradeFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // IPFT-specific right-panel filters
+  // IPFT-specific right-panel filters & Official IPFT Biannual State Sheet
   const [ipftBoardFilter, setIpftBoardFilter] = useState<string>('');
   const [ipftResultFilter, setIpftResultFilter] = useState<IpftResultFilter>('All');
   const [ipftAppearanceFilter, setIpftAppearanceFilter] = useState<IpftAppearanceFilter>('All');
+  const [ipftViewMode, setIpftViewMode] = useState<'state' | 'boards'>('state');
+  const [isIpftPrintOpen, setIsIpftPrintOpen] = useState(false);
+  const [isDownloadingIpftPdf, setIsDownloadingIpftPdf] = useState(false);
+  const [isEditingIpftMatrix, setIsEditingIpftMatrix] = useState(false);
+  const [draftIpftRows, setDraftIpftRows] = useState<IpftBatteryRow[]>([]);
+  const [draftIpftDate, setDraftIpftDate] = useState('2026-12-07');
+  const [selectedIpftMatrixCell, setSelectedIpftMatrixCell] = useState<{
+    battery: IpftBatteryKey | 'All';
+    column: IpftMatrixColumnKey;
+  } | null>(null);
+  const [ipftCatSearch, setIpftCatSearch] = useState('');
+  const [isIpftQuickTagOpen, setIsIpftQuickTagOpen] = useState(false);
+  const [ipftQuickTagSearch, setIpftQuickTagSearch] = useState('');
+  const [ipftFailedBtyFilter, setIpftFailedBtyFilter] = useState<IpftBatteryKey | 'All'>('All');
+  const [ipftFailedSearch, setIpftFailedSearch] = useState('');
+  const [ipftNaBtyFilter, setIpftNaBtyFilter] = useState<IpftBatteryKey | 'All'>('All');
+  const [ipftNaSearch, setIpftNaSearch] = useState('');
+  const ipftNominalSectionRef = useRef<HTMLDivElement | null>(null);
 
-  // RET-specific year, board & Pass/Fail/Not-Appeared state
+  // Inline Edit & Modal states for IPFT Failed List
+  const [editingIpftFailedId, setEditingIpftFailedId] = useState<string | null>(null);
+  const [inlineIpftFailRankTrade, setInlineIpftFailRankTrade] = useState('');
+  const [inlineIpftFailName, setInlineIpftFailName] = useState('');
+  const [inlineIpftFailBattery, setInlineIpftFailBattery] = useState<IpftBatteryKey>('P Bty');
+  const [inlineIpftFailAttempts, setInlineIpftFailAttempts] = useState('৩ বার');
+  const [inlineIpftFailSubjects, setInlineIpftFailSubjects] = useState('');
+  const [inlineIpftFailMedical, setInlineIpftFailMedical] = useState('');
+  const [inlineIpftFailRemarks, setInlineIpftFailRemarks] = useState('');
+  const [isIpftFailedModalOpen, setIsIpftFailedModalOpen] = useState(false);
+  const [ipftFailSearch, setIpftFailSearch] = useState('');
+  const [ipftFailFormSnkNo, setIpftFailFormSnkNo] = useState('');
+  const [ipftFailFormPersonnelId, setIpftFailFormPersonnelId] = useState('');
+  const [ipftFailFormRankTradeBn, setIpftFailFormRankTradeBn] = useState('');
+  const [ipftFailFormNameBn, setIpftFailFormNameBn] = useState('');
+  const [ipftFailFormBattery, setIpftFailFormBattery] = useState<IpftBatteryKey>('P Bty');
+  const [ipftFailFormAttemptsBn, setIpftFailFormAttemptsBn] = useState('৩ বার');
+  const [ipftFailFormSubjectsBn, setIpftFailFormSubjectsBn] = useState('');
+  const [ipftFailFormMedicalBn, setIpftFailFormMedicalBn] = useState('');
+  const [ipftFailFormRemarksBn, setIpftFailFormRemarksBn] = useState('');
+
+  // Inline Edit & Modal states for IPFT Not Attended List
+  const [editingIpftNaId, setEditingIpftNaId] = useState<string | null>(null);
+  const [inlineIpftNaRankTrade, setInlineIpftNaRankTrade] = useState('');
+  const [inlineIpftNaName, setInlineIpftNaName] = useState('');
+  const [inlineIpftNaBattery, setInlineIpftNaBattery] = useState<IpftBatteryKey>('P Bty');
+  const [inlineIpftNaRemarks, setInlineIpftNaRemarks] = useState('');
+  const [isIpftNaModalOpen, setIsIpftNaModalOpen] = useState(false);
+  const [ipftNaSoldierSearch, setIpftNaSoldierSearch] = useState('');
+  const [ipftNaFormSnkNo, setIpftNaFormSnkNo] = useState('');
+  const [ipftNaFormPersonnelId, setIpftNaFormPersonnelId] = useState('');
+  const [ipftNaFormRankTradeBn, setIpftNaFormRankTradeBn] = useState('');
+  const [ipftNaFormNameBn, setIpftNaFormNameBn] = useState('');
+  const [ipftNaFormBattery, setIpftNaFormBattery] = useState<IpftBatteryKey>('P Bty');
+  const [ipftNaFormRemarksBn, setIpftNaFormRemarksBn] = useState('হাজির');
+
+  // RET-specific year, board, official state & Pass/Fail/Not-Appeared state
   const [selectedRetYear, setSelectedRetYear] = useState<string | null>(null);
+  const [retViewMode, setRetViewMode] = useState<'state' | 'boards'>('state');
   const [retResultFilter, setRetResultFilter] = useState<RetResultFilter>('All');
   const [activeRetQuickAddBoardKey, setActiveRetQuickAddBoardKey] = useState<string | null>(null);
   const [retQuickAddSearch, setRetQuickAddSearch] = useState<string>('');
   const [retQuickAddResult, setRetQuickAddResult] = useState<IpftResultType>('Passed');
   const [collapsedRetBoards, setCollapsedRetBoards] = useState<Record<string, boolean>>({});
   const [retNotAppearedTargetBoardKey, setRetNotAppearedTargetBoardKey] = useState<string>('');
+
+  // Official RET State Sheet editing, non-attended list & print modal state
+  const [isRetPrintOpen, setIsRetPrintOpen] = useState(false);
+  const [isEditingRetMatrix, setIsEditingRetMatrix] = useState(false);
+  const [draftRetRows, setDraftRetRows] = useState<RetBatteryRow[]>([]);
+  const [draftRetDate, setDraftRetDate] = useState('2026-12-07');
+  const [retNaBtyFilter, setRetNaBtyFilter] = useState<RetBatteryKey | 'All'>('All');
+  const [retNaSearch, setRetNaSearch] = useState('');
+  const [isRetNaModalOpen, setIsRetNaModalOpen] = useState(false);
+  const [retNaSoldierSearch, setRetNaSoldierSearch] = useState('');
+  const [retNaFormSnkNo, setRetNaFormSnkNo] = useState('');
+  const [retNaFormPersonnelId, setRetNaFormPersonnelId] = useState('');
+  const [retNaFormRankTradeBn, setRetNaFormRankTradeBn] = useState('');
+  const [retNaFormNameBn, setRetNaFormNameBn] = useState('');
+  const [retNaFormBattery, setRetNaFormBattery] = useState<RetBatteryKey>('P Bty');
+  const [retNaFormLocationBn, setRetNaFormLocationBn] = useState('হাজির');
+  const [retNaFormRemarksBn, setRetNaFormRemarksBn] = useState('');
+  const [retNaFormIsBold, setRetNaFormIsBold] = useState(false);
+  const [editingRetNaId, setEditingRetNaId] = useState<string | null>(null);
+  const [inlineRetNaRankTrade, setInlineRetNaRankTrade] = useState('');
+  const [inlineRetNaName, setInlineRetNaName] = useState('');
+  const [inlineRetNaBattery, setInlineRetNaBattery] = useState<RetBatteryKey>('P Bty');
+  const [inlineRetNaLocation, setInlineRetNaLocation] = useState('');
+  const [inlineRetNaRemarks, setInlineRetNaRemarks] = useState('');
+  const [inlineRetNaBold, setInlineRetNaBold] = useState(false);
+
+  // Interactive RET Matrix Box -> Nominal Roll Drill-Down State
+  const [selectedRetMatrixCell, setSelectedRetMatrixCell] = useState<{
+    battery: RetBatteryKey | 'All';
+    column: RetMatrixColumnKey;
+  }>({ battery: 'All', column: 'notAtnd' });
+  const [retCatSearch, setRetCatSearch] = useState('');
+  const [isRetQuickTagOpen, setIsRetQuickTagOpen] = useState(false);
+  const [retQuickTagSearch, setRetQuickTagSearch] = useState('');
+  const [isDownloadingRetPdf, setIsDownloadingRetPdf] = useState(false);
+  const retNominalSectionRef = useRef<HTMLDivElement | null>(null);
 
   // New / Edit Custom Training Module Modal
   const [isModuleModalOpen, setIsModuleModalOpen] = useState(false);
@@ -474,8 +672,15 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       const targetId = lowerToId.get(key) || r.module;
       counts[targetId] = (counts[targetId] || 0) + 1;
     });
+    const ipftSnapTotal = (Object.values(ipftStateByKey) as IpftBiannualStateSnapshot[]).reduce(
+      (sum, snap) => Math.max(sum, computeIpftTotalRow(snap.rows).atnd),
+      0
+    );
+    if ((counts.IPFT || 0) < ipftSnapTotal) {
+      counts.IPFT = ipftSnapTotal;
+    }
     return counts;
-  }, [modules, syncedRecords]);
+  }, [modules, syncedRecords, ipftStateByKey]);
 
   // All IPFT records
   const ipftRecordsAll = useMemo(
@@ -572,14 +777,15 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     });
   }, [boardDefs, ipftRecordsAll, btyFilter]);
 
-  // Available Years under IPFT (starts with 2027, then 2026, plus any years with records/boards)
+  // Available Years under IPFT (starts with 2027, then 2026, plus any years with records/boards/state snapshots)
   const ipftYears = useMemo(() => {
     const nowYear = new Date().getFullYear();
     const set = new Set<string>([String(nowYear + 1), String(nowYear)]);
     allIpftBoards.forEach((b) => set.add(b.year));
     ipftRecordsAll.forEach((r) => set.add(inferIpftYear(r)));
+    (Object.values(ipftStateByKey) as IpftBiannualStateSnapshot[]).forEach((s) => set.add(s.year));
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [allIpftBoards, ipftRecordsAll]);
+  }, [allIpftBoards, ipftRecordsAll, ipftStateByKey]);
 
   // Record counts per year and per (year, biannual) for the left tree
   const ipftTreeCounts = useMemo(() => {
@@ -596,8 +802,23 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       byYearBiannual[yr][bi]++;
     });
 
+    (Object.values(ipftStateByKey) as IpftBiannualStateSnapshot[]).forEach((snap) => {
+      const atnd = computeIpftTotalRow(snap.rows).atnd;
+      if (!byYearBiannual[snap.year]) {
+        byYearBiannual[snap.year] = { '1st Biannual': 0, '2nd Biannual': 0 };
+      }
+      if ((byYearBiannual[snap.year][snap.biannual] || 0) < atnd) {
+        byYearBiannual[snap.year][snap.biannual] = atnd;
+      }
+      byYear[snap.year] = Math.max(
+        byYear[snap.year] || 0,
+        (byYearBiannual[snap.year]['1st Biannual'] || 0) +
+          (byYearBiannual[snap.year]['2nd Biannual'] || 0)
+      );
+    });
+
     return { byYear, byYearBiannual };
-  }, [ipftRecordsAll]);
+  }, [ipftRecordsAll, ipftStateByKey]);
 
   // Boards inside selected Year + Biannual
   const boardsInSelectedYearBiannual = useMemo(() => {
@@ -721,6 +942,403 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     zeroAppearancePersonnel.length,
   ]);
 
+  // ==================== OFFICIAL IPFT BIANNUAL STATE COMPUTATIONS ====================
+  const activeIpftState = useMemo<IpftBiannualStateSnapshot>(() => {
+    const yr = selectedIpftYear || '2026';
+    const bi = selectedIpftBiannual || '2nd Biannual';
+    const key = `${yr}::${bi}`;
+    if (ipftStateByKey[key]) return ipftStateByKey[key];
+    if (key === '2026::2nd Biannual') return INITIAL_IPFT_STATE_2026_2ND;
+    return createEmptyIpftBiannualState(yr, bi);
+  }, [selectedIpftYear, selectedIpftBiannual, ipftStateByKey]);
+
+  const activeIpftComputedRows = useMemo(
+    () => (isEditingIpftMatrix ? draftIpftRows : activeIpftState.rows).map(computeIpftRow),
+    [isEditingIpftMatrix, draftIpftRows, activeIpftState.rows]
+  );
+
+  const activeIpftTotalRow = useMemo(
+    () => computeIpftTotalRow(isEditingIpftMatrix ? draftIpftRows : activeIpftState.rows),
+    [isEditingIpftMatrix, draftIpftRows, activeIpftState.rows]
+  );
+
+  const ipftFailedCountsByBattery = useMemo(() => {
+    const map: Record<IpftBatteryKey, number> = {
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      'HQ Bty': 0,
+      EME: 0,
+    };
+    activeIpftState.failedList.forEach((item) => {
+      if (map[item.battery] !== undefined) map[item.battery]++;
+    });
+    return map;
+  }, [activeIpftState.failedList]);
+
+  const ipftNaCountsByBattery = useMemo(() => {
+    const map: Record<IpftBatteryKey, number> = {
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      'HQ Bty': 0,
+      EME: 0,
+    };
+    activeIpftState.nonAttended.forEach((item) => {
+      if (map[item.battery] !== undefined) map[item.battery]++;
+    });
+    return map;
+  }, [activeIpftState.nonAttended]);
+
+  const filteredIpftFailedList = useMemo(() => {
+    const sorted = [...activeIpftState.failedList].sort(
+      (a, b) => (a.serialOrder || 0) - (b.serialOrder || 0)
+    );
+    return sorted.filter((entry) => {
+      if (ipftFailedBtyFilter !== 'All' && entry.battery !== ipftFailedBtyFilter) return false;
+      if (ipftFailedSearch.trim()) {
+        const q = ipftFailedSearch.toLowerCase().trim();
+        const hay = `${entry.rankTradeBn} ${entry.nameBn} ${getIpftBanglaBattery(entry.battery)} ${entry.battery} ${entry.attemptsBn} ${entry.failedSubjectsBn} ${entry.medicalReasonBn} ${entry.remarksBn} ${entry.snkNo || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [activeIpftState.failedList, ipftFailedBtyFilter, ipftFailedSearch]);
+
+  const filteredIpftNonAttended = useMemo(() => {
+    const sorted = [...activeIpftState.nonAttended].sort(
+      (a, b) => (a.serialOrder || 0) - (b.serialOrder || 0)
+    );
+    return sorted.filter((entry) => {
+      if (ipftNaBtyFilter !== 'All' && entry.battery !== ipftNaBtyFilter) return false;
+      if (ipftNaSearch.trim()) {
+        const q = ipftNaSearch.toLowerCase().trim();
+        const hay = `${entry.rankTradeBn} ${entry.nameBn} ${getIpftBanglaBattery(entry.battery)} ${entry.battery} ${entry.remarksBn} ${entry.snkNo || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [activeIpftState.nonAttended, ipftNaBtyFilter, ipftNaSearch]);
+
+  const ipftRecordsInBiannual = useMemo(() => {
+    if (!selectedIpftYear || !selectedIpftBiannual) return [];
+    return ipftRecordsAll.filter(
+      (r) =>
+        inferIpftYear(r) === selectedIpftYear &&
+        inferIpftBiannual(r) === selectedIpftBiannual
+    );
+  }, [ipftRecordsAll, selectedIpftYear, selectedIpftBiannual]);
+
+  const ipftCategoryNominalData = useMemo(() => {
+    if (!selectedIpftMatrixCell) return null;
+    const col = selectedIpftMatrixCell.column;
+    const bty = selectedIpftMatrixCell.battery;
+
+    const targetCountRow =
+      bty === 'All'
+        ? activeIpftTotalRow
+        : activeIpftComputedRows.find((r) => r.battery === bty) || activeIpftTotalRow;
+    const matrixCount = Number((targetCountRow as any)[col]) || 0;
+
+    if (col === 'failed' || col === 'notAtnd') {
+      return {
+        column: col,
+        battery: bty,
+        matrixCount,
+        totalMatches:
+          col === 'failed'
+            ? activeIpftState.failedList.filter((e) => bty === 'All' || e.battery === bty).length
+            : activeIpftState.nonAttended.filter((e) => bty === 'All' || e.battery === bty).length,
+        countsByBattery: col === 'failed' ? ipftFailedCountsByBattery : ipftNaCountsByBattery,
+        items: [] as Array<{
+          key: string;
+          person?: Personnel;
+          snkNo: string;
+          rk: string;
+          trade: string;
+          name: string;
+          battery: IpftBatteryKey;
+          categoryLabel: string;
+          locationOrDetail: string;
+          canUntagField?: 'catCSnkNos' | 'over45SnkNos';
+        }>,
+      };
+    }
+
+    const catCTagList = activeIpftState.catCSnkNos || [];
+    const over45TagList = activeIpftState.over45SnkNos || [];
+    const nonAtndIdSet = new Set<string>();
+    const nonAtndSnkSet = new Set<string>();
+    activeIpftState.nonAttended.forEach((na) => {
+      if (na.personnelId) nonAtndIdSet.add(na.personnelId.trim());
+      if (na.snkNo) nonAtndSnkSet.add(na.snkNo.trim().toLowerCase());
+    });
+    const failedListIdSet = new Set<string>();
+    const failedListSnkSet = new Set<string>();
+    activeIpftState.failedList.forEach((f) => {
+      if (f.personnelId) failedListIdSet.add(f.personnelId.trim());
+      if (f.snkNo) failedListSnkSet.add(f.snkNo.trim().toLowerCase());
+    });
+
+    const boardFailedMap = new Map<string, TrgRecord>();
+    const boardPassedMap = new Map<string, TrgRecord>();
+    ipftRecordsInBiannual.forEach((rec) => {
+      const k = getSoldierKey(rec);
+      const res = getIpftResultCategory(rec);
+      if (res === 'Failed') {
+        boardFailedMap.set(k, rec);
+      } else {
+        boardPassedMap.set(k, rec);
+      }
+    });
+
+    const uniformedPers = sortBySeniority(
+      (personnelList || []).filter((p) => {
+        const norm = normalizeBattery(p.battery || '');
+        if (!IPFT_BATTERY_ORDER.includes(norm as IpftBatteryKey)) return false;
+        const isCiv = p.status === 'Civilian' || p.rk === 'Civilian' || p.trade === 'Civilian';
+        const isEre = p.status === 'ERE' || p.outOfUnitCategory === 'ERE';
+        return !isCiv && !isEre;
+      })
+    );
+
+    const countsByBattery: Record<IpftBatteryKey, number> = {
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      'HQ Bty': 0,
+      EME: 0,
+    };
+
+    const allMatched: Array<{
+      key: string;
+      person?: Personnel;
+      snkNo: string;
+      rk: string;
+      trade: string;
+      name: string;
+      battery: IpftBatteryKey;
+      categoryLabel: string;
+      locationOrDetail: string;
+      canUntagField?: 'catCSnkNos' | 'over45SnkNos';
+    }> = [];
+
+    const seenKeys = new Set<string>();
+
+    uniformedPers.forEach((p) => {
+      const normBty = normalizeBattery(p.battery || 'HQ Bty') as IpftBatteryKey;
+      const snk = (p.snkNo || p.id || '').trim();
+      const snkLower = snk.toLowerCase();
+      const pKey = p.id ? `id:${p.id}` : `snk:${snkLower}`;
+      seenKeys.add(pKey);
+
+      const isOffr = isOfficerRank(p.rk);
+      const isNceU = !isOffr && (isNCERank(p.rk, p.trade) || isNCURank(p.rk, p.trade));
+      const isOver45 = !isOffr && !isNceU && isExplicitOver45Personnel(p, over45TagList);
+      const isCatC = !isOffr && !isNceU && !isOver45 && isExplicitCatCPersonnel(p, catCTagList);
+      const isMsn = !isOffr && !isNceU && (p.status === 'Msn' || p.outOfUnitCategory === 'Msn');
+      const isAtts =
+        !isOffr &&
+        !isNceU &&
+        !isMsn &&
+        (p.status === 'Att' || p.outOfUnitCategory === 'Att' || p.status === 'Attached Out');
+      const isOut = isOffr || isNceU || isOver45 || isCatC || isMsn || isAtts;
+      const isPresent = !isOut;
+      const isNotAtnd =
+        (p.id ? nonAtndIdSet.has(p.id.trim()) : false) ||
+        (snkLower ? nonAtndSnkSet.has(snkLower) : false);
+
+      const recFailed = boardFailedMap.get(pKey);
+      const recPassed = boardPassedMap.get(pKey);
+      const isInFailedList =
+        (p.id ? failedListIdSet.has(p.id.trim()) : false) ||
+        (snkLower ? failedListSnkSet.has(snkLower) : false);
+      const isFailed = Boolean(recFailed) || isInFailedList;
+      const isPassed = (isPresent && !isNotAtnd && !isFailed) || (Boolean(recPassed) && !isFailed && !isNotAtnd);
+
+      let matchesCol = false;
+      let categoryLabel = '';
+      let canUntagField: 'catCSnkNos' | 'over45SnkNos' | undefined = undefined;
+
+      if (col === 'posted') {
+        matchesCol = true;
+        categoryLabel = isOffr
+          ? 'OFFR'
+          : isNceU
+          ? 'NCE/U'
+          : isOver45
+          ? '45-OVER'
+          : isCatC
+          ? 'CAT-C'
+          : isMsn
+          ? 'MSN'
+          : isAtts
+          ? 'ATTS'
+          : isNotAtnd
+          ? 'NOT ATND'
+          : isFailed
+          ? 'FAILED'
+          : 'PRESENT';
+      } else if (col === 'atts') {
+        matchesCol = isAtts;
+        categoryLabel = 'ATTS';
+      } else if (col === 'msn') {
+        matchesCol = isMsn;
+        categoryLabel = 'MSN';
+      } else if (col === 'catC') {
+        matchesCol = isCatC;
+        categoryLabel = 'CAT-C';
+        if (catCTagList.some((s) => s.trim().toLowerCase() === snkLower)) {
+          canUntagField = 'catCSnkNos';
+        }
+      } else if (col === 'nceU') {
+        matchesCol = isNceU;
+        categoryLabel = isNCURank(p.rk, p.trade) ? 'NC(U)' : 'NC(E)';
+      } else if (col === 'over45') {
+        matchesCol = isOver45;
+        categoryLabel = '45-OVER';
+        if (over45TagList.some((s) => s.trim().toLowerCase() === snkLower)) {
+          canUntagField = 'over45SnkNos';
+        }
+      } else if (col === 'offr') {
+        matchesCol = isOffr;
+        categoryLabel = 'OFFR';
+      } else if (col === 'totalOut') {
+        matchesCol = isOut;
+        categoryLabel = isOffr
+          ? 'OFFR'
+          : isNceU
+          ? 'NCE/U'
+          : isOver45
+          ? '45-OVER'
+          : isCatC
+          ? 'CAT-C'
+          : isMsn
+          ? 'MSN'
+          : 'ATTS';
+      } else if (col === 'present') {
+        matchesCol = isPresent;
+        categoryLabel = isNotAtnd ? 'NOT ATND' : isFailed ? 'FAILED' : 'PRESENT';
+      } else if (col === 'passed') {
+        matchesCol = isPassed;
+        categoryLabel = recPassed ? `PASSED (${recPassed.boardName || 'বোর্ড'})` : 'PASSED';
+      } else if (col === 'atnd') {
+        matchesCol = isPassed || isFailed;
+        categoryLabel = isFailed ? 'FAILED' : recPassed ? `PASSED (${recPassed.boardName || 'বোর্ড'})` : 'PASSED';
+      }
+
+      if (!matchesCol) return;
+
+      countsByBattery[normBty]++;
+      if (bty !== 'All' && normBty !== bty) return;
+
+      const locDetail =
+        (isAtts || isMsn) && (p.outOfUnitLocation || p.location)
+          ? p.outOfUnitLocation || p.location || p.status
+          : p.status === 'In Unit' || p.status === 'Present'
+          ? 'হাজির (In Unit)'
+          : p.outOfUnitLocation || p.location || p.statusDetails || p.status;
+
+      allMatched.push({
+        key: pKey,
+        person: p,
+        snkNo: p.snkNo || p.id,
+        rk: p.rk,
+        trade: p.trade || '-',
+        name: p.name,
+        battery: normBty,
+        categoryLabel,
+        locationOrDetail: locDetail || '—',
+        canUntagField,
+      });
+    });
+
+    if (col === 'passed' || col === 'atnd') {
+      ipftRecordsInBiannual.forEach((rec) => {
+        const k = getSoldierKey(rec);
+        if (seenKeys.has(k)) return;
+        const res = getIpftResultCategory(rec);
+        if (col === 'passed' && res !== 'Passed') return;
+        const normBty = normalizeBattery(rec.battery || 'HQ Bty') as IpftBatteryKey;
+        if (!IPFT_BATTERY_ORDER.includes(normBty)) return;
+        seenKeys.add(k);
+        countsByBattery[normBty]++;
+        if (bty !== 'All' && normBty !== bty) return;
+        allMatched.push({
+          key: k,
+          person: findPerson(rec.snkNo, rec.personnelId),
+          snkNo: rec.snkNo,
+          rk: rec.rk,
+          trade: '-',
+          name: rec.name,
+          battery: normBty,
+          categoryLabel: `${res.toUpperCase()} (${rec.boardName || 'বোর্ড'})`,
+          locationOrDetail: rec.location || rec.date || '—',
+        });
+      });
+    }
+
+    const q = ipftCatSearch.trim().toLowerCase();
+    const filteredItems = q
+      ? allMatched.filter((item) => {
+          const hay = `${item.snkNo} ${item.rk} ${item.trade} ${item.name} ${item.battery} ${getIpftBanglaBattery(
+            item.battery
+          )} ${item.categoryLabel} ${item.locationOrDetail}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : allMatched;
+
+    return {
+      column: col,
+      battery: bty,
+      matrixCount,
+      totalMatches: allMatched.length,
+      countsByBattery,
+      items: filteredItems,
+    };
+  }, [
+    selectedIpftMatrixCell,
+    activeIpftTotalRow,
+    activeIpftComputedRows,
+    activeIpftState,
+    ipftFailedCountsByBattery,
+    ipftNaCountsByBattery,
+    ipftRecordsInBiannual,
+    personnelList,
+    ipftCatSearch,
+    getSoldierKey,
+    findPerson,
+  ]);
+
+  const ipftQuickTagCandidates = useMemo(() => {
+    if (!isIpftQuickTagOpen || !selectedIpftMatrixCell || !ipftCategoryNominalData) return [];
+    const col = selectedIpftMatrixCell.column;
+    const bty = selectedIpftMatrixCell.battery;
+    if (col !== 'catC' && col !== 'over45') return [];
+    const existingSet = new Set(ipftCategoryNominalData.items.map((i) => i.snkNo.trim().toLowerCase()));
+    const q = ipftQuickTagSearch.trim().toLowerCase();
+    return sortBySeniority(
+      (personnelList || []).filter((p) => {
+        const norm = normalizeBattery(p.battery || '');
+        if (!IPFT_BATTERY_ORDER.includes(norm as IpftBatteryKey)) return false;
+        if (bty !== 'All' && norm !== bty) return false;
+        const isCiv = p.status === 'Civilian' || p.rk === 'Civilian' || p.trade === 'Civilian';
+        const isEre = p.status === 'ERE' || p.outOfUnitCategory === 'ERE';
+        if (isCiv || isEre) return false;
+        const snk = (p.snkNo || p.id || '').trim().toLowerCase();
+        if (existingSet.has(snk)) return false;
+        if (!q) return true;
+        return `${p.snkNo} ${p.rk} ${p.trade} ${p.name} ${p.battery}`.toLowerCase().includes(q);
+      })
+    ).slice(0, 20);
+  }, [
+    isIpftQuickTagOpen,
+    selectedIpftMatrixCell,
+    ipftCategoryNominalData,
+    ipftQuickTagSearch,
+    personnelList,
+  ]);
+
   // ==================== RET YEAR-WISE BOARDS & PASS/FAIL/NOT-APPEARED CALCULATIONS ====================
   const retRecordsAll = useMemo(
     () => syncedRecords.filter((r) => r.module === 'RET'),
@@ -734,11 +1352,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
 
   const retYears = useMemo(() => {
     const nowYear = new Date().getFullYear();
-    const set = new Set<string>([String(nowYear), String(nowYear - 1)]);
+    const set = new Set<string>([String(nowYear), String(nowYear - 1), ...Object.keys(retStateByYear)]);
     retRecordsAll.forEach((r) => set.add(inferIpftYear(r)));
     retBoardDefs.forEach((d) => set.add(inferIpftYear({ date: d.date })));
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [retRecordsAll, retBoardDefs]);
+  }, [retRecordsAll, retBoardDefs, retStateByYear]);
 
   const retYearCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -746,8 +1364,58 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       const yr = inferIpftYear(r);
       counts[yr] = (counts[yr] || 0) + 1;
     });
+    (Object.entries(retStateByYear) as Array<[string, RetYearStateSnapshot]>).forEach(([yr, snap]) => {
+      const tot = computeRetTotalRow(snap.rows).atnd;
+      if ((counts[yr] || 0) < tot) counts[yr] = tot;
+    });
     return counts;
-  }, [retRecordsAll]);
+  }, [retRecordsAll, retStateByYear]);
+
+  const activeRetState = useMemo<RetYearStateSnapshot>(() => {
+    const yr = selectedRetYear || '2026';
+    if (retStateByYear[yr]) return retStateByYear[yr];
+    if (yr === '2026') return INITIAL_RET_STATE_2026;
+    return createEmptyRetYearState(yr);
+  }, [selectedRetYear, retStateByYear]);
+
+  const activeRetComputedRows = useMemo(
+    () => (isEditingRetMatrix ? draftRetRows : activeRetState.rows).map(computeRetRow),
+    [isEditingRetMatrix, draftRetRows, activeRetState.rows]
+  );
+
+  const activeRetTotalRow = useMemo(
+    () => computeRetTotalRow(isEditingRetMatrix ? draftRetRows : activeRetState.rows),
+    [isEditingRetMatrix, draftRetRows, activeRetState.rows]
+  );
+
+  const retNaCountsByBattery = useMemo(() => {
+    const map: Record<RetBatteryKey, number> = {
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      'HQ Bty': 0,
+      EME: 0,
+    };
+    activeRetState.nonAttended.forEach((item) => {
+      if (map[item.battery] !== undefined) map[item.battery]++;
+    });
+    return map;
+  }, [activeRetState.nonAttended]);
+
+  const filteredRetNonAttended = useMemo(() => {
+    const sorted = [...activeRetState.nonAttended].sort(
+      (a, b) => (a.serialOrder || 0) - (b.serialOrder || 0)
+    );
+    return sorted.filter((entry) => {
+      if (retNaBtyFilter !== 'All' && entry.battery !== retNaBtyFilter) return false;
+      if (retNaSearch.trim()) {
+        const q = retNaSearch.toLowerCase().trim();
+        const hay = `${entry.rankTradeBn} ${entry.nameBn} ${getRetBanglaBattery(entry.battery)} ${entry.battery} ${entry.locationBn} ${entry.remarksBn} ${entry.snkNo || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [activeRetState.nonAttended, retNaBtyFilter, retNaSearch]);
 
   // Unified RET Boards catalog (`${year}::${boardName}`)
   const allRetBoards = useMemo<BoardSummary[]>(() => {
@@ -850,6 +1518,293 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     if (!selectedRetYear) return [];
     return retRecordsAll.filter((r) => inferIpftYear(r) === selectedRetYear);
   }, [retRecordsAll, selectedRetYear]);
+
+  // Dynamic Nominal Roll computation for ANY clicked box in RET STATE matrix
+  const retCategoryNominalData = useMemo(() => {
+    const col = selectedRetMatrixCell.column;
+    const bty = selectedRetMatrixCell.battery;
+
+    const targetCountRow =
+      bty === 'All'
+        ? activeRetTotalRow
+        : activeRetComputedRows.find((r) => r.battery === bty) || activeRetTotalRow;
+    const matrixCount = Number((targetCountRow as any)[col]) || 0;
+
+    if (col === 'notAtnd') {
+      return {
+        column: col,
+        battery: bty,
+        matrixCount,
+        totalMatches: activeRetState.nonAttended.filter((e) => bty === 'All' || e.battery === bty).length,
+        countsByBattery: retNaCountsByBattery,
+        items: [] as Array<{
+          key: string;
+          person?: Personnel;
+          snkNo: string;
+          rk: string;
+          trade: string;
+          name: string;
+          battery: RetBatteryKey;
+          categoryLabel: string;
+          locationOrDetail: string;
+          canUntagField?: 'over45SnkNos' | 'failedSnkNos';
+        }>,
+      };
+    }
+
+    const over45TagList = activeRetState.over45SnkNos || [];
+    const failedTagSet = new Set(
+      (activeRetState.failedSnkNos || []).map((s) => s.trim().toLowerCase()).filter(Boolean)
+    );
+    const nonAtndIdSet = new Set<string>();
+    const nonAtndSnkSet = new Set<string>();
+    activeRetState.nonAttended.forEach((na) => {
+      if (na.personnelId) nonAtndIdSet.add(na.personnelId.trim());
+      if (na.snkNo) nonAtndSnkSet.add(na.snkNo.trim().toLowerCase());
+    });
+
+    const boardFailedMap = new Map<string, TrgRecord>();
+    const boardPassedMap = new Map<string, TrgRecord>();
+    retRecordsInYear.forEach((rec) => {
+      const k = getSoldierKey(rec);
+      const res = getIpftResultCategory(rec);
+      if (res === 'Failed') {
+        boardFailedMap.set(k, rec);
+      } else {
+        boardPassedMap.set(k, rec);
+      }
+    });
+
+    const uniformedPers = sortBySeniority(
+      (personnelList || []).filter((p) => {
+        const norm = normalizeBattery(p.battery || '');
+        if (!RET_BATTERY_ORDER.includes(norm as RetBatteryKey)) return false;
+        const isCiv = p.status === 'Civilian' || p.rk === 'Civilian' || p.trade === 'Civilian';
+        const isEre = p.status === 'ERE' || p.outOfUnitCategory === 'ERE';
+        return !isCiv && !isEre;
+      })
+    );
+
+    const countsByBattery: Record<RetBatteryKey, number> = {
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      'HQ Bty': 0,
+      EME: 0,
+    };
+
+    const allMatched: Array<{
+      key: string;
+      person?: Personnel;
+      snkNo: string;
+      rk: string;
+      trade: string;
+      name: string;
+      battery: RetBatteryKey;
+      categoryLabel: string;
+      locationOrDetail: string;
+      canUntagField?: 'over45SnkNos' | 'failedSnkNos';
+    }> = [];
+
+    const seenKeys = new Set<string>();
+
+    uniformedPers.forEach((p) => {
+      const normBty = normalizeBattery(p.battery || 'HQ Bty') as RetBatteryKey;
+      const snk = (p.snkNo || p.id || '').trim();
+      const snkLower = snk.toLowerCase();
+      const pKey = p.id ? `id:${p.id}` : `snk:${snkLower}`;
+      seenKeys.add(pKey);
+
+      const isOffr = isOfficerRank(p.rk);
+      const isNceU = !isOffr && (isNCERank(p.rk, p.trade) || isNCURank(p.rk, p.trade));
+      const isOver45 = !isOffr && !isNceU && isExplicitOver45Personnel(p, over45TagList);
+      const isMsn = !isOffr && !isNceU && (p.status === 'Msn' || p.outOfUnitCategory === 'Msn');
+      const isAtts =
+        !isOffr &&
+        !isNceU &&
+        !isMsn &&
+        (p.status === 'Att' || p.outOfUnitCategory === 'Att' || p.status === 'Attached Out');
+      const isOut = isOffr || isNceU || isOver45 || isMsn || isAtts;
+      const isPresent = !isOut;
+      const isNotAtnd =
+        (p.id ? nonAtndIdSet.has(p.id.trim()) : false) ||
+        (snkLower ? nonAtndSnkSet.has(snkLower) : false);
+
+      const recFailed = boardFailedMap.get(pKey);
+      const recPassed = boardPassedMap.get(pKey);
+      const isTaggedFail = snkLower ? failedTagSet.has(snkLower) : false;
+      const isFailed = Boolean(recFailed) || isTaggedFail;
+      const isPassed = (isPresent && !isNotAtnd && !isFailed) || (Boolean(recPassed) && !isFailed && !isNotAtnd);
+
+      let matchesCol = false;
+      let categoryLabel = '';
+      let canUntagField: 'over45SnkNos' | 'failedSnkNos' | undefined = undefined;
+
+      if (col === 'posted') {
+        matchesCol = true;
+        categoryLabel = isOffr
+          ? 'OFFR'
+          : isNceU
+          ? 'NCE/U'
+          : isOver45
+          ? '45-OVER'
+          : isMsn
+          ? 'MSN'
+          : isAtts
+          ? 'ATTS'
+          : isNotAtnd
+          ? 'NOT ATND'
+          : 'PRESENT';
+      } else if (col === 'atts') {
+        matchesCol = isAtts;
+        categoryLabel = 'ATTS';
+      } else if (col === 'msn') {
+        matchesCol = isMsn;
+        categoryLabel = 'MSN';
+      } else if (col === 'nceU') {
+        matchesCol = isNceU;
+        categoryLabel = isNCURank(p.rk, p.trade) ? 'NC(U)' : 'NC(E)';
+      } else if (col === 'over45') {
+        matchesCol = isOver45;
+        categoryLabel = '45-OVER';
+        if (over45TagList.some((s) => s.trim().toLowerCase() === snkLower)) {
+          canUntagField = 'over45SnkNos';
+        }
+      } else if (col === 'offr') {
+        matchesCol = isOffr;
+        categoryLabel = 'OFFR';
+      } else if (col === 'totalOut') {
+        matchesCol = isOut;
+        categoryLabel = isOffr ? 'OFFR' : isNceU ? 'NCE/U' : isOver45 ? '45-OVER' : isMsn ? 'MSN' : 'ATTS';
+      } else if (col === 'present') {
+        matchesCol = isPresent;
+        categoryLabel = isNotAtnd ? 'NOT ATND' : isFailed ? 'FAILED' : 'PRESENT';
+      } else if (col === 'failed') {
+        matchesCol = isFailed;
+        categoryLabel = recFailed ? `FAILED (${recFailed.boardName || 'বোর্ড'})` : 'FAILED';
+        if (isTaggedFail && !recFailed) {
+          canUntagField = 'failedSnkNos';
+        }
+      } else if (col === 'passed') {
+        matchesCol = isPassed;
+        categoryLabel = recPassed ? `PASSED (${recPassed.boardName || 'বোর্ড'})` : 'PASSED';
+      } else if (col === 'atnd') {
+        matchesCol = isPassed || isFailed;
+        categoryLabel = isFailed ? 'FAILED' : recPassed ? `PASSED (${recPassed.boardName || 'বোর্ড'})` : 'PASSED';
+      }
+
+      if (!matchesCol) return;
+
+      countsByBattery[normBty]++;
+      if (bty !== 'All' && normBty !== bty) return;
+
+      const locDetail =
+        (isAtts || isMsn) && (p.outOfUnitLocation || p.location)
+          ? p.outOfUnitLocation || p.location || p.status
+          : p.status === 'In Unit' || p.status === 'Present'
+          ? 'হাজির (In Unit)'
+          : p.outOfUnitLocation || p.location || p.statusDetails || p.status;
+
+      allMatched.push({
+        key: pKey,
+        person: p,
+        snkNo: p.snkNo || p.id,
+        rk: p.rk,
+        trade: p.trade || '-',
+        name: p.name,
+        battery: normBty,
+        categoryLabel,
+        locationOrDetail: locDetail || '—',
+        canUntagField,
+      });
+    });
+
+    // Also include any year board records (`retRecordsInYear`) that aren't in uniformedPers (e.g. edge cases)
+    if (col === 'failed' || col === 'passed' || col === 'atnd') {
+      retRecordsInYear.forEach((rec) => {
+        const k = getSoldierKey(rec);
+        if (seenKeys.has(k)) return;
+        const res = getIpftResultCategory(rec);
+        if (col === 'failed' && res !== 'Failed') return;
+        if (col === 'passed' && res !== 'Passed') return;
+        const normBty = normalizeBattery(rec.battery || 'HQ Bty') as RetBatteryKey;
+        if (!RET_BATTERY_ORDER.includes(normBty)) return;
+        seenKeys.add(k);
+        countsByBattery[normBty]++;
+        if (bty !== 'All' && normBty !== bty) return;
+        allMatched.push({
+          key: k,
+          person: findPerson(rec.snkNo, rec.personnelId),
+          snkNo: rec.snkNo,
+          rk: rec.rk,
+          trade: '-',
+          name: rec.name,
+          battery: normBty,
+          categoryLabel: `${res.toUpperCase()} (${rec.boardName || 'বোর্ড'})`,
+          locationOrDetail: rec.location || rec.date || '—',
+        });
+      });
+    }
+
+    const q = retCatSearch.trim().toLowerCase();
+    const filteredItems = q
+      ? allMatched.filter((item) => {
+          const hay = `${item.snkNo} ${item.rk} ${item.trade} ${item.name} ${item.battery} ${getRetBanglaBattery(
+            item.battery
+          )} ${item.categoryLabel} ${item.locationOrDetail}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : allMatched;
+
+    return {
+      column: col,
+      battery: bty,
+      matrixCount,
+      totalMatches: allMatched.length,
+      countsByBattery,
+      items: filteredItems,
+    };
+  }, [
+    selectedRetMatrixCell,
+    activeRetTotalRow,
+    activeRetComputedRows,
+    activeRetState,
+    retNaCountsByBattery,
+    retRecordsInYear,
+    personnelList,
+    retCatSearch,
+    getSoldierKey,
+    findPerson,
+  ]);
+
+  const retQuickTagCandidates = useMemo(() => {
+    if (!isRetQuickTagOpen) return [];
+    const col = selectedRetMatrixCell.column;
+    const bty = selectedRetMatrixCell.battery;
+    if (col !== 'over45' && col !== 'failed') return [];
+    const existingSet = new Set(retCategoryNominalData.items.map((i) => i.snkNo.trim().toLowerCase()));
+    const q = retQuickTagSearch.trim().toLowerCase();
+    return sortBySeniority(
+      (personnelList || []).filter((p) => {
+        const norm = normalizeBattery(p.battery || '');
+        if (!RET_BATTERY_ORDER.includes(norm as RetBatteryKey)) return false;
+        if (bty !== 'All' && norm !== bty) return false;
+        const isCiv = p.status === 'Civilian' || p.rk === 'Civilian' || p.trade === 'Civilian';
+        const isEre = p.status === 'ERE' || p.outOfUnitCategory === 'ERE';
+        if (isCiv || isEre) return false;
+        const snk = (p.snkNo || p.id || '').trim().toLowerCase();
+        if (existingSet.has(snk)) return false;
+        if (!q) return true;
+        return `${p.snkNo} ${p.rk} ${p.trade} ${p.name} ${p.battery}`.toLowerCase().includes(q);
+      })
+    ).slice(0, 20);
+  }, [
+    isRetQuickTagOpen,
+    selectedRetMatrixCell,
+    retCategoryNominalData.items,
+    retQuickTagSearch,
+    personnelList,
+  ]);
 
   // Year-level summary counts (Appeared, Passed, Failed) shown above the boards
   const retYearStats = useMemo(() => {
@@ -1446,9 +2401,12 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     setIpftBoardFilter('');
     setSelectedSpdMarchYear(null);
     setSpdMarchCountFilter('All');
-    setSelectedRetYear((prevYr) => prevYr || retYears[0] || String(new Date().getFullYear()));
+    setSelectedRetYear((prevYr) => prevYr || (retStateByYear['2026'] ? '2026' : retYears[0]) || String(new Date().getFullYear()));
     setRetResultFilter('All');
     setBtyFilter('All');
+    setRetNaBtyFilter('All');
+    setRetNaSearch('');
+    setIsEditingRetMatrix(false);
     setActiveRetQuickAddBoardKey(null);
     setRetQuickAddSearch('');
     setSearchQuery('');
@@ -1458,9 +2416,309 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     setSelectedModule('RET');
     setSelectedRetYear(year);
     setRetResultFilter('All');
+    setRetNaBtyFilter('All');
+    setRetNaSearch('');
+    setIsEditingRetMatrix(false);
+    setEditingRetNaId(null);
     setActiveRetQuickAddBoardKey(null);
     setRetQuickAddSearch('');
     setSearchQuery('');
+  };
+
+  // ==================== OFFICIAL RET STATE SHEET HANDLERS ====================
+  const persistRetYearState = async (nextYearState: RetYearStateSnapshot, notifyMsg?: string) => {
+    const yr = nextYearState.year;
+    const updatedMap: Record<string, RetYearStateSnapshot> = {
+      ...retStateByYear,
+      [yr]: {
+        ...nextYearState,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    setRetStateByYear(updatedMap);
+    setIsSaving(true);
+    try {
+      const res = await saveRetStateToSupabase(updatedMap);
+      if (!res.success) {
+        showNotification(`RET স্টেট সংরক্ষণ ব্যর্থ: ${res.error || 'Supabase error'}`);
+        return false;
+      }
+      if (notifyMsg) showNotification(notifyMsg);
+      return true;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleStartEditRetMatrix = () => {
+    setDraftRetRows(activeRetState.rows.map((r) => ({ ...r })));
+    setDraftRetDate(activeRetState.date || `${activeRetState.year}-12-07`);
+    setIsEditingRetMatrix(true);
+  };
+
+  const handleUpdateDraftRetCell = (
+    battery: RetBatteryKey,
+    field: keyof Omit<RetBatteryRow, 'battery'>,
+    value: string
+  ) => {
+    setDraftRetRows((prev) =>
+      prev.map((row) => {
+        if (row.battery !== battery) return row;
+        if (field === 'rmk') {
+          return { ...row, rmk: value };
+        }
+        const parsed = Math.max(0, parseInt(value || '0', 10) || 0);
+        return { ...row, [field]: parsed };
+      })
+    );
+  };
+
+  const handleSaveRetMatrix = async () => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন সংরক্ষণ অনুমোদিত নয়।');
+      return;
+    }
+    const ok = await persistRetYearState(
+      {
+        ...activeRetState,
+        date: draftRetDate || activeRetState.date,
+        rows: draftRetRows,
+      },
+      `RET STATE–${activeRetState.year} (${formatRetDateDDMMYYYY(draftRetDate)}) সংরক্ষণ হয়েছে।`
+    );
+    if (ok) setIsEditingRetMatrix(false);
+  };
+
+  const handleSyncRetMatrixFromLiveDb = async () => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন অনুমোদিত নয়।');
+      return;
+    }
+    const syncedRows = buildRetRowsFromLiveDatabase(
+      personnelList,
+      activeRetState.rows,
+      retRecordsInYear,
+      activeRetState.over45SnkNos || []
+    );
+    if (isEditingRetMatrix) {
+      setDraftRetRows(syncedRows);
+      showNotification('Live Personnel ও RET বোর্ড থেকে সংখ্যা গণনা হয়েছে — সংরক্ষণ করুন।');
+      return;
+    }
+    await persistRetYearState(
+      {
+        ...activeRetState,
+        rows: syncedRows,
+      },
+      `Live ডাটাবেজ থেকে RET STATE–${activeRetState.year} আপডেট হয়েছে।`
+    );
+  };
+
+  const handleSelectRetMatrixCell = (
+    battery: RetBatteryKey | 'All',
+    column: RetMatrixColumnKey
+  ) => {
+    if (isEditingRetMatrix) return;
+    setSelectedRetMatrixCell({ battery, column });
+    if (column === 'notAtnd') {
+      setRetNaBtyFilter(battery);
+    }
+    setIsRetQuickTagOpen(false);
+    setRetQuickTagSearch('');
+    setTimeout(() => {
+      retNominalSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
+  };
+
+  const handleToggleRetCategoryTag = async (
+    field: 'over45SnkNos' | 'failedSnkNos',
+    snkOrId: string,
+    labelName: string,
+    mode: 'add' | 'remove'
+  ) => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন অনুমোদিত নয়।');
+      return;
+    }
+    const clean = snkOrId.trim();
+    if (!clean) return;
+    const prevList = activeRetState[field] || [];
+    const nextList =
+      mode === 'add'
+        ? Array.from(new Set([...prevList, clean]))
+        : prevList.filter((item) => item.trim().toLowerCase() !== clean.toLowerCase());
+    const catName = field === 'over45SnkNos' ? '45-OVER' : 'FAILED';
+    await persistRetYearState(
+      {
+        ...activeRetState,
+        [field]: nextList,
+      },
+      mode === 'add'
+        ? `${labelName} → ${catName} তালিকায় যুক্ত হয়েছে।`
+        : `${labelName} → ${catName} তালিকা থেকে বাদ দেওয়া হয়েছে।`
+    );
+  };
+
+  const handleRetStateDateChange = async (newDate: string) => {
+    if (!newDate) return;
+    if (isEditingRetMatrix) {
+      setDraftRetDate(newDate);
+      return;
+    }
+    if (isGuest) return;
+    await persistRetYearState(
+      {
+        ...activeRetState,
+        date: newDate,
+      },
+      `RET তারিখ ${formatRetDateDDMMYYYY(newDate)} সংরক্ষণ হয়েছে।`
+    );
+  };
+
+  const handleOpenAddRetNaModal = () => {
+    setRetNaSoldierSearch('');
+    setRetNaFormSnkNo('');
+    setRetNaFormPersonnelId('');
+    setRetNaFormRankTradeBn('');
+    setRetNaFormNameBn('');
+    setRetNaFormBattery(retNaBtyFilter !== 'All' ? retNaBtyFilter : 'P Bty');
+    setRetNaFormLocationBn('হাজির');
+    setRetNaFormRemarksBn('');
+    setRetNaFormIsBold(false);
+    setIsRetNaModalOpen(true);
+  };
+
+  const handlePickPersonnelForRetNa = (p: Personnel) => {
+    const normBty = (normalizeBattery(p.battery) || 'P Bty') as RetBatteryKey;
+    const validBty: RetBatteryKey = RET_BATTERY_ORDER.includes(normBty) ? normBty : 'HQ Bty';
+    const locBn = inferRetBanglaLocation(p);
+    setRetNaFormPersonnelId(p.id);
+    setRetNaFormSnkNo(p.snkNo);
+    setRetNaFormRankTradeBn(buildRetBanglaRankTrade(p.rk, p.trade));
+    setRetNaFormNameBn(p.name);
+    setRetNaFormBattery(validBty);
+    setRetNaFormLocationBn(locBn);
+    setRetNaFormIsBold(locBn !== 'হাজির');
+  };
+
+  const handleSaveNewRetNa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isGuest) {
+      showNotification('গেস্ট মোডে অনুমোদিত নয়।');
+      return;
+    }
+    if (!retNaFormRankTradeBn.trim() || !retNaFormNameBn.trim()) {
+      showNotification('পদবী ও নাম লিখুন!');
+      return;
+    }
+    const maxOrder = activeRetState.nonAttended.reduce(
+      (m, item) => Math.max(m, item.serialOrder || 0),
+      0
+    );
+    const newEntry: RetNonAttendedEntry = {
+      id: `ret-na-${activeRetState.year}-${Date.now()}`,
+      serialOrder: maxOrder + 1,
+      personnelId: retNaFormPersonnelId || undefined,
+      snkNo: retNaFormSnkNo || undefined,
+      rankTradeBn: retNaFormRankTradeBn.trim(),
+      nameBn: retNaFormNameBn.trim(),
+      battery: retNaFormBattery,
+      locationBn: retNaFormLocationBn.trim() || 'হাজির',
+      remarksBn: retNaFormRemarksBn.trim(),
+      isBold: retNaFormIsBold,
+    };
+    const ok = await persistRetYearState(
+      {
+        ...activeRetState,
+        nonAttended: [...activeRetState.nonAttended, newEntry],
+      },
+      `"${newEntry.nameBn}" অনুপস্থিত তালিকায় যুক্ত হয়েছে।`
+    );
+    if (ok) setIsRetNaModalOpen(false);
+  };
+
+  const handleStartInlineEditRetNa = (entry: RetNonAttendedEntry) => {
+    setEditingRetNaId(entry.id);
+    setInlineRetNaRankTrade(entry.rankTradeBn);
+    setInlineRetNaName(entry.nameBn);
+    setInlineRetNaBattery(entry.battery);
+    setInlineRetNaLocation(entry.locationBn);
+    setInlineRetNaRemarks(entry.remarksBn || '');
+    setInlineRetNaBold(Boolean(entry.isBold));
+  };
+
+  const handleSaveInlineRetNa = async (entryId: string) => {
+    if (isGuest) return;
+    const nextList = activeRetState.nonAttended.map((item) =>
+      item.id === entryId
+        ? {
+            ...item,
+            rankTradeBn: inlineRetNaRankTrade.trim() || item.rankTradeBn,
+            nameBn: inlineRetNaName.trim() || item.nameBn,
+            battery: inlineRetNaBattery,
+            locationBn: inlineRetNaLocation.trim() || 'হাজির',
+            remarksBn: inlineRetNaRemarks.trim(),
+            isBold: inlineRetNaBold,
+          }
+        : item
+    );
+    const ok = await persistRetYearState(
+      {
+        ...activeRetState,
+        nonAttended: nextList,
+      },
+      'তথ্য আপডেট করা হয়েছে।'
+    );
+    if (ok) setEditingRetNaId(null);
+  };
+
+  const handleDeleteRetNaEntry = async (entry: RetNonAttendedEntry) => {
+    if (isGuest) return;
+    const nextList = activeRetState.nonAttended
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    await persistRetYearState(
+      {
+        ...activeRetState,
+        nonAttended: nextList,
+      },
+      `"${entry.nameBn}" তালিকা থেকে বাদ দেওয়া হয়েছে।`
+    );
+  };
+
+  const handleMarkRetNaAttended = async (
+    entry: RetNonAttendedEntry,
+    result: IpftResultType
+  ) => {
+    if (isGuest) return;
+    const nextList = activeRetState.nonAttended
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    const nextRows = activeRetState.rows.map((row) => {
+      if (row.battery !== entry.battery) return row;
+      return result === 'Passed'
+        ? { ...row, passed: (Number(row.passed) || 0) + 1 }
+        : { ...row, failed: (Number(row.failed) || 0) + 1 };
+    });
+    const ok = await persistRetYearState(
+      {
+        ...activeRetState,
+        rows: nextRows,
+        nonAttended: nextList,
+      },
+      `${entry.nameBn} → ${result} হিসেবে আপডেট হয়েছে (NOT ATND -1, ${result.toUpperCase()} +1)।`
+    );
+    if (ok && entry.snkNo) {
+      const person = findPerson(entry.snkNo, entry.personnelId);
+      if (person && retBoardsInSelectedYear[0]) {
+        const already = retRecordsInYear.some(
+          (r) => getSoldierKey(r) === (person.id ? `id:${person.id}` : `snk:${person.snkNo.toLowerCase()}`)
+        );
+        if (!already) {
+          await handleQuickAddSoldierToRetBoard(person, retBoardsInSelectedYear[0], result);
+        }
+      }
+    }
   };
 
   const handleSelectSpdMarchModule = (modId: TrgModuleType) => {
@@ -1523,7 +2781,452 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     setIpftBoardFilter('');
     setIpftResultFilter('All');
     setIpftAppearanceFilter('All');
+    setSelectedIpftMatrixCell(null);
+    setIpftFailedBtyFilter('All');
+    setIpftNaBtyFilter('All');
+    setIpftFailedSearch('');
+    setIpftNaSearch('');
+    setIsEditingIpftMatrix(false);
     setSearchQuery('');
+  };
+
+  // ==================== OFFICIAL IPFT STATE SHEET HANDLERS ====================
+  const persistIpftBiannualState = async (
+    nextState: IpftBiannualStateSnapshot,
+    notifyMsg?: string
+  ) => {
+    const key = nextState.key;
+    const updatedMap: Record<string, IpftBiannualStateSnapshot> = {
+      ...ipftStateByKey,
+      [key]: {
+        ...nextState,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    setIpftStateByKey(updatedMap);
+    setIsSaving(true);
+    try {
+      const res = await saveIpftStateToSupabase(updatedMap);
+      if (!res.success) {
+        showNotification(`IPFT স্টেট সংরক্ষণ ব্যর্থ: ${res.error || 'Supabase error'}`);
+        return false;
+      }
+      if (notifyMsg) showNotification(notifyMsg);
+      return true;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleStartEditIpftMatrix = () => {
+    setDraftIpftRows(activeIpftState.rows.map((r) => ({ ...r })));
+    setDraftIpftDate(activeIpftState.date || `${activeIpftState.year}-12-07`);
+    setIsEditingIpftMatrix(true);
+  };
+
+  const handleUpdateDraftIpftCell = (
+    battery: IpftBatteryKey,
+    field: keyof Omit<IpftBatteryRow, 'battery'>,
+    value: string
+  ) => {
+    setDraftIpftRows((prev) =>
+      prev.map((row) => {
+        if (row.battery !== battery) return row;
+        if (field === 'rmk') return { ...row, rmk: value };
+        const parsed = Math.max(0, parseInt(value || '0', 10) || 0);
+        return { ...row, [field]: parsed };
+      })
+    );
+  };
+
+  const handleSaveIpftMatrix = async () => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন সংরক্ষণ অনুমোদিত নয়।');
+      return;
+    }
+    const ok = await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        date: draftIpftDate || activeIpftState.date,
+        rows: draftIpftRows,
+      },
+      `${activeIpftState.title} (${formatIpftDateDDMMYYYY(draftIpftDate)}) সংরক্ষণ হয়েছে।`
+    );
+    if (ok) setIsEditingIpftMatrix(false);
+  };
+
+  const handleSyncIpftMatrixFromLiveDb = async () => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন অনুমোদিত নয়।');
+      return;
+    }
+    const syncedRows = buildIpftRowsFromLiveDatabase(
+      personnelList,
+      activeIpftState.rows,
+      ipftRecordsInBiannual,
+      activeIpftState.nonAttended,
+      activeIpftState.failedList,
+      activeIpftState.catCSnkNos || [],
+      activeIpftState.over45SnkNos || []
+    );
+    if (isEditingIpftMatrix) {
+      setDraftIpftRows(syncedRows);
+      showNotification('Live Personnel ও IPFT বোর্ড থেকে সংখ্যা গণনা হয়েছে — সংরক্ষণ করুন।');
+      return;
+    }
+    await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        rows: syncedRows,
+      },
+      `Live ডাটাবেজ থেকে ${activeIpftState.title} আপডেট হয়েছে।`
+    );
+  };
+
+  const handleIpftStateDateChange = async (newDate: string) => {
+    if (!newDate) return;
+    if (isEditingIpftMatrix) {
+      setDraftIpftDate(newDate);
+      return;
+    }
+    if (isGuest) return;
+    await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        date: newDate,
+      },
+      `IPFT তারিখ ${formatIpftDateDDMMYYYY(newDate)} সংরক্ষণ হয়েছে।`
+    );
+  };
+
+  const handleSelectIpftMatrixCell = (
+    battery: IpftBatteryKey | 'All',
+    column: IpftMatrixColumnKey
+  ) => {
+    if (isEditingIpftMatrix) return;
+    setSelectedIpftMatrixCell({ battery, column });
+    if (column === 'failed') {
+      setIpftFailedBtyFilter(battery);
+    } else if (column === 'notAtnd') {
+      setIpftNaBtyFilter(battery);
+    }
+    setIsIpftQuickTagOpen(false);
+    setIpftQuickTagSearch('');
+    setTimeout(() => {
+      ipftNominalSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
+  };
+
+  const handleToggleIpftCategoryTag = async (
+    field: 'catCSnkNos' | 'over45SnkNos',
+    snkOrId: string,
+    labelName: string,
+    mode: 'add' | 'remove'
+  ) => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন অনুমোদিত নয়।');
+      return;
+    }
+    const clean = snkOrId.trim();
+    if (!clean) return;
+    const prevList = activeIpftState[field] || [];
+    const nextList =
+      mode === 'add'
+        ? Array.from(new Set([...prevList, clean]))
+        : prevList.filter((item) => item.trim().toLowerCase() !== clean.toLowerCase());
+    const catName = field === 'catCSnkNos' ? 'CAT-C' : '45-OVER';
+    await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        [field]: nextList,
+      },
+      mode === 'add'
+        ? `${labelName} → ${catName} তালিকায় যুক্ত হয়েছে।`
+        : `${labelName} → ${catName} তালিকা থেকে বাদ দেওয়া হয়েছে।`
+    );
+  };
+
+  // Failed List Handlers
+  const handleOpenAddIpftFailedModal = () => {
+    setIpftFailSearch('');
+    setIpftFailFormSnkNo('');
+    setIpftFailFormPersonnelId('');
+    setIpftFailFormRankTradeBn('');
+    setIpftFailFormNameBn('');
+    setIpftFailFormBattery(ipftFailedBtyFilter !== 'All' ? ipftFailedBtyFilter : 'P Bty');
+    setIpftFailFormAttemptsBn('৩ বার');
+    setIpftFailFormSubjectsBn('');
+    setIpftFailFormMedicalBn('');
+    setIpftFailFormRemarksBn('');
+    setIsIpftFailedModalOpen(true);
+  };
+
+  const handlePickPersonnelForIpftFail = (p: Personnel) => {
+    const normBty = (normalizeBattery(p.battery) || 'P Bty') as IpftBatteryKey;
+    const validBty: IpftBatteryKey = IPFT_BATTERY_ORDER.includes(normBty) ? normBty : 'HQ Bty';
+    setIpftFailFormPersonnelId(p.id);
+    setIpftFailFormSnkNo(p.snkNo);
+    setIpftFailFormRankTradeBn(buildRetBanglaRankTrade(p.rk, p.trade));
+    setIpftFailFormNameBn(p.name);
+    setIpftFailFormBattery(validBty);
+  };
+
+  const handleSaveNewIpftFail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isGuest) return;
+    if (!ipftFailFormRankTradeBn.trim() || !ipftFailFormNameBn.trim()) {
+      showNotification('পদবী ও নাম লিখুন!');
+      return;
+    }
+    const maxOrder = activeIpftState.failedList.reduce(
+      (m, item) => Math.max(m, item.serialOrder || 0),
+      0
+    );
+    const newEntry: IpftFailedEntry = {
+      id: `ipft-fail-${activeIpftState.year}-${Date.now()}`,
+      serialOrder: maxOrder + 1,
+      personnelId: ipftFailFormPersonnelId || undefined,
+      snkNo: ipftFailFormSnkNo || undefined,
+      rankTradeBn: ipftFailFormRankTradeBn.trim(),
+      nameBn: ipftFailFormNameBn.trim(),
+      battery: ipftFailFormBattery,
+      attemptsBn: ipftFailFormAttemptsBn.trim() || '৩ বার',
+      failedSubjectsBn: ipftFailFormSubjectsBn.trim(),
+      medicalReasonBn: ipftFailFormMedicalBn.trim(),
+      remarksBn: ipftFailFormRemarksBn.trim(),
+      isBold: false,
+    };
+    const ok = await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        failedList: [...activeIpftState.failedList, newEntry],
+      },
+      `"${newEntry.nameBn}" ফেল তালিকায় যুক্ত হয়েছে।`
+    );
+    if (ok) setIsIpftFailedModalOpen(false);
+  };
+
+  const handleStartInlineEditIpftFail = (entry: IpftFailedEntry) => {
+    setEditingIpftFailedId(entry.id);
+    setInlineIpftFailRankTrade(entry.rankTradeBn);
+    setInlineIpftFailName(entry.nameBn);
+    setInlineIpftFailBattery(entry.battery);
+    setInlineIpftFailAttempts(entry.attemptsBn || '৩ বার');
+    setInlineIpftFailSubjects(entry.failedSubjectsBn || '');
+    setInlineIpftFailMedical(entry.medicalReasonBn || '');
+    setInlineIpftFailRemarks(entry.remarksBn || '');
+  };
+
+  const handleSaveInlineIpftFail = async (entryId: string) => {
+    if (isGuest) return;
+    const nextList = activeIpftState.failedList.map((item) =>
+      item.id === entryId
+        ? {
+            ...item,
+            rankTradeBn: inlineIpftFailRankTrade.trim() || item.rankTradeBn,
+            nameBn: inlineIpftFailName.trim() || item.nameBn,
+            battery: inlineIpftFailBattery,
+            attemptsBn: inlineIpftFailAttempts.trim() || '৩ বার',
+            failedSubjectsBn: inlineIpftFailSubjects.trim(),
+            medicalReasonBn: inlineIpftFailMedical.trim(),
+            remarksBn: inlineIpftFailRemarks.trim(),
+          }
+        : item
+    );
+    const ok = await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        failedList: nextList,
+      },
+      'ফেল তালিকা আপডেট হয়েছে।'
+    );
+    if (ok) setEditingIpftFailedId(null);
+  };
+
+  const handleDeleteIpftFailEntry = async (entry: IpftFailedEntry) => {
+    if (isGuest) return;
+    const nextList = activeIpftState.failedList
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        failedList: nextList,
+      },
+      `"${entry.nameBn}" ফেল তালিকা থেকে বাদ দেওয়া হয়েছে।`
+    );
+  };
+
+  const handlePromoteIpftFailToPassed = async (entry: IpftFailedEntry) => {
+    if (isGuest) return;
+    const nextList = activeIpftState.failedList
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    const nextRows = activeIpftState.rows.map((row) => {
+      if (row.battery !== entry.battery) return row;
+      return {
+        ...row,
+        failed: Math.max(0, (Number(row.failed) || 0) - 1),
+        passed: (Number(row.passed) || 0) + 1,
+      };
+    });
+    await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        rows: nextRows,
+        failedList: nextList,
+      },
+      `${entry.nameBn} → উত্তীর্ণ (PASSED) হিসেবে আপডেট হয়েছে।`
+    );
+  };
+
+  // Not Attended List Handlers
+  const handleOpenAddIpftNaModal = () => {
+    setIpftNaSoldierSearch('');
+    setIpftNaFormSnkNo('');
+    setIpftNaFormPersonnelId('');
+    setIpftNaFormRankTradeBn('');
+    setIpftNaFormNameBn('');
+    setIpftNaFormBattery(ipftNaBtyFilter !== 'All' ? ipftNaBtyFilter : 'P Bty');
+    setIpftNaFormRemarksBn('হাজির');
+    setIsIpftNaModalOpen(true);
+  };
+
+  const handlePickPersonnelForIpftNa = (p: Personnel) => {
+    const normBty = (normalizeBattery(p.battery) || 'P Bty') as IpftBatteryKey;
+    const validBty: IpftBatteryKey = IPFT_BATTERY_ORDER.includes(normBty) ? normBty : 'HQ Bty';
+    setIpftNaFormPersonnelId(p.id);
+    setIpftNaFormSnkNo(p.snkNo);
+    setIpftNaFormRankTradeBn(buildRetBanglaRankTrade(p.rk, p.trade));
+    setIpftNaFormNameBn(p.name);
+    setIpftNaFormBattery(validBty);
+    setIpftNaFormRemarksBn(inferRetBanglaLocation(p));
+  };
+
+  const handleSaveNewIpftNa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isGuest) return;
+    if (!ipftNaFormRankTradeBn.trim() || !ipftNaFormNameBn.trim()) {
+      showNotification('পদবী ও নাম লিখুন!');
+      return;
+    }
+    const maxOrder = activeIpftState.nonAttended.reduce(
+      (m, item) => Math.max(m, item.serialOrder || 0),
+      0
+    );
+    const newEntry: IpftNonAttendedEntry = {
+      id: `ipft-na-${activeIpftState.year}-${Date.now()}`,
+      serialOrder: maxOrder + 1,
+      personnelId: ipftNaFormPersonnelId || undefined,
+      snkNo: ipftNaFormSnkNo || undefined,
+      rankTradeBn: ipftNaFormRankTradeBn.trim(),
+      nameBn: ipftNaFormNameBn.trim(),
+      battery: ipftNaFormBattery,
+      remarksBn: ipftNaFormRemarksBn.trim() || 'হাজির',
+      isBold: false,
+    };
+    const ok = await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        nonAttended: [...activeIpftState.nonAttended, newEntry],
+      },
+      `"${newEntry.nameBn}" অনুপস্থিত তালিকায় যুক্ত হয়েছে।`
+    );
+    if (ok) setIsIpftNaModalOpen(false);
+  };
+
+  const handleStartInlineEditIpftNa = (entry: IpftNonAttendedEntry) => {
+    setEditingIpftNaId(entry.id);
+    setInlineIpftNaRankTrade(entry.rankTradeBn);
+    setInlineIpftNaName(entry.nameBn);
+    setInlineIpftNaBattery(entry.battery);
+    setInlineIpftNaRemarks(entry.remarksBn || '');
+  };
+
+  const handleSaveInlineIpftNa = async (entryId: string) => {
+    if (isGuest) return;
+    const nextList = activeIpftState.nonAttended.map((item) =>
+      item.id === entryId
+        ? {
+            ...item,
+            rankTradeBn: inlineIpftNaRankTrade.trim() || item.rankTradeBn,
+            nameBn: inlineIpftNaName.trim() || item.nameBn,
+            battery: inlineIpftNaBattery,
+            remarksBn: inlineIpftNaRemarks.trim(),
+          }
+        : item
+    );
+    const ok = await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        nonAttended: nextList,
+      },
+      'তথ্য আপডেট হয়েছে।'
+    );
+    if (ok) setEditingIpftNaId(null);
+  };
+
+  const handleDeleteIpftNaEntry = async (entry: IpftNonAttendedEntry) => {
+    if (isGuest) return;
+    const nextList = activeIpftState.nonAttended
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        nonAttended: nextList,
+      },
+      `"${entry.nameBn}" তালিকা থেকে বাদ দেওয়া হয়েছে।`
+    );
+  };
+
+  const handleMarkIpftNaAttended = async (
+    entry: IpftNonAttendedEntry,
+    result: IpftResultType
+  ) => {
+    if (isGuest) return;
+    const nextNaList = activeIpftState.nonAttended
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    const nextRows = activeIpftState.rows.map((row) => {
+      if (row.battery !== entry.battery) return row;
+      return result === 'Passed'
+        ? { ...row, passed: (Number(row.passed) || 0) + 1 }
+        : { ...row, failed: (Number(row.failed) || 0) + 1 };
+    });
+    let nextFailedList = activeIpftState.failedList;
+    if (result === 'Failed') {
+      const maxOrder = activeIpftState.failedList.reduce(
+        (m, item) => Math.max(m, item.serialOrder || 0),
+        0
+      );
+      nextFailedList = [
+        ...activeIpftState.failedList,
+        {
+          id: `ipft-fail-${activeIpftState.year}-${Date.now()}`,
+          serialOrder: maxOrder + 1,
+          personnelId: entry.personnelId,
+          snkNo: entry.snkNo,
+          rankTradeBn: entry.rankTradeBn,
+          nameBn: entry.nameBn,
+          battery: entry.battery,
+          attemptsBn: '১ বার',
+          failedSubjectsBn: '',
+          medicalReasonBn: '',
+          remarksBn: entry.remarksBn || '',
+          isBold: false,
+        },
+      ];
+    }
+    await persistIpftBiannualState(
+      {
+        ...activeIpftState,
+        rows: nextRows,
+        failedList: nextFailedList,
+        nonAttended: nextNaList,
+      },
+      `${entry.nameBn} → ${result === 'Passed' ? 'PASSED' : 'FAILED'} হিসেবে আপডেট হয়েছে।`
+    );
   };
 
   // ==================== NEW / EDIT BOARD HANDLERS (IPFT & RET) ====================
@@ -3490,10 +5193,13 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                 );
               }
 
-              // RET (Year-wise + Board-wise Pass / Fail / Not Appeared)
+              // RET (Official RET State Sheet + Non-Attended List + Board Pass/Fail)
               if (m.id === 'RET') {
                 const isRetSelected = selectedModule === 'RET';
-                const count = moduleCounts.RET || 0;
+                const retCount = Math.max(
+                  moduleCounts.RET || 0,
+                  computeRetTotalRow((retStateByYear['2026'] || INITIAL_RET_STATE_2026).rows).atnd
+                );
 
                 return (
                   <button
@@ -3535,7 +5241,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           ? 'bg-white text-slate-700 border-slate-200'
                           : 'bg-slate-900 text-slate-300 border-slate-800'
                       }`}>
-                        {count} জন
+                        {retCount} জন
                       </span>
                       <ChevronRight
                         className={`w-3.5 h-3.5 transition-transform ${
@@ -3758,7 +5464,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
               </div>
             ) : (
             <div className="space-y-3">
-              {/* IPFT Header, Board Selector & 4-Stat Summary */}
+              {/* IPFT Header, View Mode Switcher & Official Sheet Controls */}
               <div className={`border rounded-xl p-4 space-y-3 ${
                 isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-900 border-slate-800'
               }`}>
@@ -3782,301 +5488,1814 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                         <span>{selectedIpftYear}</span>
                       </button>
                       <h2 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                        IPFT — {selectedIpftYear} ({selectedIpftBiannual})
+                        {ipftViewMode === 'state'
+                          ? activeIpftState.title
+                          : `IPFT — ${selectedIpftYear} (${selectedIpftBiannual})`}
                       </h2>
                       <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
                         isLight
                           ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
                           : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                       }`}>
-                        {activeIpftStats.total} জন
+                        {ipftViewMode === 'state'
+                          ? `${activeIpftTotalRow.atnd} জন অংশগ্রহণ`
+                          : `${activeIpftStats.total} জন`}
                       </span>
                     </div>
                     <p className={`text-xs mt-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      {selectedIpftBiannual === '1st Biannual'
-                        ? 'Jan – Jun (১ম বাই-অ্যানুয়াল)'
-                        : 'Jul – Dec (২য় বাই-অ্যানুয়াল)'}
-                      {activeBoardObj ? ` · বোর্ড: ${activeBoardObj.boardName}` : ' · সকল বোর্ড'}
+                      {ipftViewMode === 'state'
+                        ? `DATE: ${formatIpftDateDDMMYYYY(
+                            isEditingIpftMatrix ? draftIpftDate : activeIpftState.date
+                          )} · ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি`
+                        : `${
+                            selectedIpftBiannual === '1st Biannual'
+                              ? 'Jan – Jun (১ম বাই-অ্যানুয়াল)'
+                              : 'Jul – Dec (২য় বাই-অ্যানুয়াল)'
+                          }${activeBoardObj ? ` · বোর্ড: ${activeBoardObj.boardName}` : ' · সকল বোর্ড'}`}
                     </p>
                   </div>
 
-                  {!isGuest && (
-                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                      {activeBoardObj && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={(e) => handleOpenEditBoardModal(activeBoardObj, e)}
-                            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                              isLight
-                                ? 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
-                                : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
-                            }`}
-                            title="বোর্ডের নাম/তারিখ এডিট করুন"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          {activeBoardObj.boardDefId && activeBoardObj.total === 0 && (
-                            <button
-                              type="button"
-                              onClick={(e) => handleDeleteEmptyBoard(activeBoardObj, e)}
-                              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                                isLight
-                                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
-                                  : 'bg-rose-950/30 hover:bg-rose-900/40 text-rose-400 border-rose-500/30'
-                              }`}
-                              title="ফাঁকা বোর্ড মুছুন"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </>
-                      )}
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs ${
+                      isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
+                    }`}>
                       <button
                         type="button"
-                        onClick={handleOpenNewBoardModal}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 cursor-pointer ${
-                          isLight
-                            ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
-                            : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                        onClick={() => setIpftViewMode('state')}
+                        className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
+                          ipftViewMode === 'state'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : isLight
+                            ? 'text-slate-600 hover:text-slate-900'
+                            : 'text-slate-400 hover:text-slate-200'
                         }`}
                       >
-                        <ClipboardList className="w-3.5 h-3.5 text-emerald-500" />
-                        <span>নতুন বোর্ড</span>
+                        IPFT State শিট
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleOpenAddModal('IPFT')}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
+                        onClick={() => setIpftViewMode('boards')}
+                        className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
+                          ipftViewMode === 'boards'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : isLight
+                            ? 'text-slate-600 hover:text-slate-900'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>এন্ট্রি করুন</span>
+                        বোর্ড ও রেকর্ড ({ipftRecordsInBiannual.length})
                       </button>
                     </div>
-                  )}
+
+                    {ipftViewMode === 'state' ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isDownloadingIpftPdf}
+                          onClick={async () => {
+                            if (isDownloadingIpftPdf) return;
+                            setIsDownloadingIpftPdf(true);
+                            try {
+                              await downloadIpftStatePdf(
+                                isEditingIpftMatrix
+                                  ? { ...activeIpftState, date: draftIpftDate, rows: draftIpftRows }
+                                  : activeIpftState
+                              );
+                              showNotification('IPFT স্টেট PDF ডাউনলোড সম্পন্ন হয়েছে।');
+                            } catch (err) {
+                              console.error('IPFT PDF download failed:', err);
+                              showNotification('PDF ডাউনলোড ব্যর্থ হয়েছে।');
+                            } finally {
+                              setIsDownloadingIpftPdf(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>{isDownloadingIpftPdf ? 'তৈরি হচ্ছে...' : 'PDF ডাউনলোড'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              downloadIpftStateExcel(
+                                isEditingIpftMatrix
+                                  ? { ...activeIpftState, date: draftIpftDate, rows: draftIpftRows }
+                                  : activeIpftState
+                              );
+                              showNotification('IPFT স্টেট Excel ডাউনলোড সম্পন্ন হয়েছে।');
+                            } catch (err) {
+                              console.error('IPFT Excel download failed:', err);
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          <span>Excel</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsIpftPrintOpen(true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                          title="অফিসিয়াল A4 প্রিভিউ ও প্রিন্ট"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>প্রিভিউ / প্রিন্ট</span>
+                        </button>
+                      </>
+                    ) : (
+                      !isGuest && (
+                        <>
+                          {activeBoardObj && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => handleOpenEditBoardModal(activeBoardObj, e)}
+                                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                                  isLight
+                                    ? 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                                    : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
+                                }`}
+                                title="বোর্ডের নাম/তারিখ এডিট করুন"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              {activeBoardObj.boardDefId && activeBoardObj.total === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteEmptyBoard(activeBoardObj, e)}
+                                  className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                                    isLight
+                                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
+                                      : 'bg-rose-950/30 hover:bg-rose-900/40 text-rose-400 border-rose-500/30'
+                                  }`}
+                                  title="ফাঁকা বোর্ড মুছুন"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleOpenNewBoardModal}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 cursor-pointer ${
+                              isLight
+                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                            }`}
+                          >
+                            <ClipboardList className="w-3.5 h-3.5 text-emerald-500" />
+                            <span>নতুন বোর্ড</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAddModal('IPFT')}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>এন্ট্রি করুন</span>
+                          </button>
+                        </>
+                      )
+                    )}
+                  </div>
                 </div>
 
-                {/* Board Filter Row inside Year + Biannual */}
-                {boardsInSelectedYearBiannual.length > 0 && (
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className={`text-[11px] font-semibold mr-1 ${
-                      isLight ? 'text-slate-600' : 'text-slate-400'
-                    }`}>
-                      বোর্ড:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setIpftBoardFilter('')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                        ipftBoardFilter === ''
-                          ? 'bg-emerald-600 text-white border-emerald-500 font-semibold'
-                          : isLight
-                          ? 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
-                      }`}
-                    >
-                      সকল বোর্ড ({boardsInSelectedYearBiannual.length})
-                    </button>
-                    {boardsInSelectedYearBiannual.map((board) => {
-                      const isSel = activeBoardObj?.key === board.key;
-                      const displayDate = board.boardDate || board.maxDate || '';
-                      return (
+                {/* Boards Tab Subheader & Summary Boxes */}
+                {ipftViewMode === 'boards' && (
+                  <>
+                    {boardsInSelectedYearBiannual.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`text-[11px] font-semibold mr-1 ${
+                          isLight ? 'text-slate-600' : 'text-slate-400'
+                        }`}>
+                          বোর্ড:
+                        </span>
                         <button
-                          key={board.key}
                           type="button"
-                          onClick={() => setIpftBoardFilter(isSel ? '' : board.key)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                            isSel
+                          onClick={() => setIpftBoardFilter('')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                            ipftBoardFilter === ''
                               ? 'bg-emerald-600 text-white border-emerald-500 font-semibold'
                               : isLight
                               ? 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                               : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
                           }`}
                         >
-                          <span>{board.boardName}</span>
-                          {displayDate && (
-                            <span className={`text-[10px] font-mono ${
-                              isSel ? 'text-emerald-100' : isLight ? 'text-slate-500' : 'text-slate-400'
-                            }`}>
-                              ({displayDate})
-                            </span>
-                          )}
+                          সকল বোর্ড ({boardsInSelectedYearBiannual.length})
                         </button>
-                      );
-                    })}
-                  </div>
-                )}
+                        {boardsInSelectedYearBiannual.map((board) => {
+                          const isSel = activeBoardObj?.key === board.key;
+                          const displayDate = board.boardDate || board.maxDate || '';
+                          return (
+                            <button
+                              key={board.key}
+                              type="button"
+                              onClick={() => setIpftBoardFilter(isSel ? '' : board.key)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                                isSel
+                                  ? 'bg-emerald-600 text-white border-emerald-500 font-semibold'
+                                  : isLight
+                                  ? 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
+                              }`}
+                            >
+                              <span>{board.boardName}</span>
+                              {displayDate && (
+                                <span className={`text-[10px] font-mono ${
+                                  isSel ? 'text-emerald-100' : isLight ? 'text-slate-500' : 'text-slate-400'
+                                }`}>
+                                  ({displayDate})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
-                {/* 3 Clickable Summary Boxes (Appeared, Passed, Failed) */}
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      {
-                        key: 'Appeared' as IpftResultFilter,
-                        label: 'Appeared (উপস্থিত)',
-                        val: activeIpftStats.appeared,
-                        activeCls: 'border-cyan-500 bg-cyan-500/15 text-cyan-400',
-                        baseCls: isLight
-                          ? 'bg-slate-50 border-slate-200 text-cyan-700 hover:border-cyan-400'
-                          : 'bg-slate-950/70 border-slate-800 text-cyan-400 hover:border-cyan-500/40',
-                      },
-                      {
-                        key: 'Passed' as IpftResultFilter,
-                        label: 'Passed (উত্তীর্ণ)',
-                        val: activeIpftStats.passed,
-                        activeCls: 'border-emerald-500 bg-emerald-500/15 text-emerald-400',
-                        baseCls: isLight
-                          ? 'bg-slate-50 border-slate-200 text-emerald-700 hover:border-emerald-400'
-                          : 'bg-slate-950/70 border-slate-800 text-emerald-400 hover:border-emerald-500/40',
-                      },
-                      {
-                        key: 'Failed' as IpftResultFilter,
-                        label: 'Failed (অনুত্তীর্ণ)',
-                        val: activeIpftStats.failed,
-                        activeCls: 'border-rose-500 bg-rose-500/15 text-rose-400',
-                        baseCls: isLight
-                          ? 'bg-slate-50 border-slate-200 text-rose-700 hover:border-rose-400'
-                          : 'bg-slate-950/70 border-slate-800 text-rose-400 hover:border-rose-500/40',
-                      },
-                    ]
-                  ).map((box) => {
-                    const isActive = ipftResultFilter === box.key;
-                    return (
-                      <button
-                        key={box.key}
-                        type="button"
-                        onClick={() => {
-                          setIpftAppearanceFilter((prev) => (prev === '0' ? 'All' : prev));
-                          setIpftResultFilter(isActive ? 'All' : box.key);
-                        }}
-                        className={`rounded-lg border p-2.5 text-left transition-all cursor-pointer ${
-                          isActive ? box.activeCls : box.baseCls
-                        }`}
-                      >
-                        <div className="text-lg font-bold font-mono tabular-nums leading-none">
-                          {box.val}
-                        </div>
-                        <div className={`text-[10px] font-medium mt-1 ${
-                          isLight ? 'text-slate-600' : 'text-slate-400'
-                        }`}>
-                          {box.label}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            key: 'Appeared' as IpftResultFilter,
+                            label: 'Appeared (উপস্থিত)',
+                            val: activeIpftStats.appeared,
+                            activeCls: 'border-cyan-500 bg-cyan-500/15 text-cyan-400',
+                            baseCls: isLight
+                              ? 'bg-slate-50 border-slate-200 text-cyan-700 hover:border-cyan-400'
+                              : 'bg-slate-950/70 border-slate-800 text-cyan-400 hover:border-cyan-500/40',
+                          },
+                          {
+                            key: 'Passed' as IpftResultFilter,
+                            label: 'Passed (উত্তীর্ণ)',
+                            val: activeIpftStats.passed,
+                            activeCls: 'border-emerald-500 bg-emerald-500/15 text-emerald-400',
+                            baseCls: isLight
+                              ? 'bg-slate-50 border-slate-200 text-emerald-700 hover:border-emerald-400'
+                              : 'bg-slate-950/70 border-slate-800 text-emerald-400 hover:border-emerald-500/40',
+                          },
+                          {
+                            key: 'Failed' as IpftResultFilter,
+                            label: 'Failed (অনুত্তীর্ণ)',
+                            val: activeIpftStats.failed,
+                            activeCls: 'border-rose-500 bg-rose-500/15 text-rose-400',
+                            baseCls: isLight
+                              ? 'bg-slate-50 border-slate-200 text-rose-700 hover:border-rose-400'
+                              : 'bg-slate-950/70 border-slate-800 text-rose-400 hover:border-rose-500/40',
+                          },
+                        ]
+                      ).map((box) => {
+                        const isActive = ipftResultFilter === box.key;
+                        return (
+                          <button
+                            key={box.key}
+                            type="button"
+                            onClick={() => {
+                              setIpftAppearanceFilter((prev) => (prev === '0' ? 'All' : prev));
+                              setIpftResultFilter(isActive ? 'All' : box.key);
+                            }}
+                            className={`rounded-lg border p-2.5 text-left transition-all cursor-pointer ${
+                              isActive ? box.activeCls : box.baseCls
+                            }`}
+                          >
+                            <div className="text-lg font-bold font-mono tabular-nums leading-none">
+                              {box.val}
+                            </div>
+                            <div className={`text-[10px] font-medium mt-1 ${
+                              isLight ? 'text-slate-600' : 'text-slate-400'
+                            }`}>
+                              {box.label}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
 
-              {/* Filter Bar inside IPFT Right Panel */}
-              <div className={`flex flex-col gap-3 border p-3 rounded-xl ${
-                isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
-              }`}>
-                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs ${
-                      isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
+              {ipftViewMode === 'state' ? (
+                <div className="space-y-3">
+                  {/* 1. OFFICIAL IPFT STATE 15-COLUMN BATTERY MATRIX TABLE */}
+                  <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                  }`}>
+                    <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b ${
+                      isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
                     }`}>
-                      {(['All', 'HQ Bty', 'P Bty', 'Q Bty', 'R Bty', 'EME'] as const).map((b) => (
-                        <button
-                          key={b}
-                          onClick={() => setBtyFilter(b)}
-                          className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
-                            btyFilter === b
-                              ? 'bg-emerald-600 text-white font-semibold shadow-xs'
-                              : isLight
-                              ? 'text-slate-600 hover:text-slate-900'
-                              : 'text-slate-400 hover:text-slate-200'
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-xs font-bold tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                          {activeIpftState.title}
+                        </span>
+                        <span className={`text-[11px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                          তারিখ:
+                        </span>
+                        <input
+                          type="date"
+                          disabled={isGuest}
+                          value={isEditingIpftMatrix ? draftIpftDate : activeIpftState.date}
+                          onChange={(e) => handleIpftStateDateChange(e.target.value)}
+                          className={`px-2 py-1 rounded border text-[11px] font-mono focus:outline-none focus:border-emerald-500 ${
+                            isLight
+                              ? 'bg-white border-slate-300 text-slate-800'
+                              : 'bg-slate-900 border-slate-700 text-slate-200'
                           }`}
-                        >
-                          {b === 'All' ? 'সব' : b.replace(' Bty', '')}
-                        </button>
-                      ))}
+                        />
+                      </div>
+
+                      {!isGuest && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={handleSyncIpftMatrixFromLiveDb}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              isLight
+                                ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                                : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                            }`}
+                            title="মাস্টার পার্সোনেল ও IPFT বোর্ড থেকে সংখ্যা গণনা করুন"
+                          >
+                            <RefreshCw className="w-3 h-3 text-cyan-500" />
+                            <span>Live DB Sync</span>
+                          </button>
+
+                          {isEditingIpftMatrix ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setIsEditingIpftMatrix(false)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                  isLight
+                                    ? 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                }`}
+                              >
+                                বাতিল
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={handleSaveIpftMatrix}
+                                className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>সংরক্ষণ</span>
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={handleStartEditIpftMatrix}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer ${
+                                isLight
+                                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                              }`}
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>সংখ্যা এডিট</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {!isEditingIpftMatrix && (
+                      <div className={`px-4 py-1.5 border-b text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                        isLight
+                          ? 'bg-emerald-50/60 border-slate-200 text-emerald-900'
+                          : 'bg-emerald-500/5 border-slate-800 text-emerald-300/90'
+                      }`}>
+                        <span>
+                          যেকোনো সংখ্যা বক্সে ক্লিক করলে নিচে সেই ক্যাটাগরীর নমিনাল তালিকা দেখাবে।
+                        </span>
+                        {selectedIpftMatrixCell !== null && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedIpftMatrixCell(null);
+                              setIpftFailedBtyFilter('All');
+                              setIpftNaBtyFilter('All');
+                            }}
+                            className={`px-2 py-0.5 rounded font-semibold border cursor-pointer transition-colors ${
+                              isLight
+                                ? 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                                : 'bg-slate-900 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/20'
+                            }`}
+                          >
+                            উভয় তালিকা (ফেল ও অনুপস্থিত) দেখুন
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 15-Column Interactive Battery Matrix */}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-center text-xs border-collapse">
+                        <thead>
+                          <tr className={`border-b text-[10px] font-mono font-bold uppercase tracking-wider ${
+                            isLight
+                              ? 'border-slate-300 bg-slate-100 text-slate-800'
+                              : 'border-slate-700 bg-slate-950 text-slate-200'
+                          }`}>
+                            <th className="py-2.5 px-2 text-left border-r border-slate-200 dark:border-slate-800">BTY</th>
+                            <th className="py-2.5 px-1">POSTED</th>
+                            <th className="py-2.5 px-1">ATTS</th>
+                            <th className="py-2.5 px-1">MSN</th>
+                            <th className="py-2.5 px-1">CAT-C</th>
+                            <th className="py-2.5 px-1">NCE/U</th>
+                            <th className="py-2.5 px-1">45-OVER</th>
+                            <th className="py-2.5 px-1">OFFR</th>
+                            <th className={`py-2.5 px-1 ${isLight ? 'bg-slate-200/70' : 'bg-slate-800/70'}`}>TOTUL OUT</th>
+                            <th className={`py-2.5 px-1 ${isLight ? 'bg-cyan-50 text-cyan-900' : 'bg-cyan-500/10 text-cyan-300'}`}>PRESENT</th>
+                            <th className={`py-2.5 px-1 ${isLight ? 'bg-indigo-50 text-indigo-900' : 'bg-indigo-500/10 text-indigo-300'}`}>ATND</th>
+                            <th className={`py-2.5 px-1 ${isLight ? 'bg-amber-50 text-amber-900' : 'bg-amber-500/10 text-amber-300'}`}>NOT ATND</th>
+                            <th className={`py-2.5 px-1 ${isLight ? 'bg-emerald-50 text-emerald-900' : 'bg-emerald-500/10 text-emerald-300'}`}>PASSED</th>
+                            <th className={`py-2.5 px-1 ${isLight ? 'bg-rose-50 text-rose-900' : 'bg-rose-500/10 text-rose-300'}`}>FAILED</th>
+                            <th className="py-2.5 px-1.5">Rmk</th>
+                          </tr>
+                        </thead>
+                        <tbody className={`divide-y ${
+                          isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800 text-slate-200'
+                        }`}>
+                          {activeIpftComputedRows.map((row) => {
+                            const isFilteredBty = selectedIpftMatrixCell?.battery === row.battery;
+                            const isBoxActive = (col: IpftMatrixColumnKey) =>
+                              !isEditingIpftMatrix &&
+                              selectedIpftMatrixCell?.battery === row.battery &&
+                              selectedIpftMatrixCell?.column === col;
+
+                            const renderIpftBox = (
+                              col: IpftMatrixColumnKey,
+                              val: number,
+                              editableField?: 'posted' | 'atts' | 'msn' | 'catC' | 'nceU' | 'over45' | 'offr' | 'passed' | 'failed',
+                              baseBgCls = ''
+                            ) => {
+                              if (isEditingIpftMatrix && editableField) {
+                                return (
+                                  <td className={`py-2 px-1 ${baseBgCls}`}>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={val}
+                                      onChange={(e) => handleUpdateDraftIpftCell(row.battery, editableField, e.target.value)}
+                                      className={`w-11 px-1 py-0.5 text-center font-mono text-xs rounded border focus:outline-none focus:border-emerald-500 ${
+                                        isLight
+                                          ? 'bg-white border-slate-300 text-slate-900'
+                                          : 'bg-slate-950 border-slate-700 text-white'
+                                      }`}
+                                    />
+                                  </td>
+                                );
+                              }
+                              const active = isBoxActive(col);
+                              return (
+                                <td className={`p-0.5 ${baseBgCls}`}>
+                                  <button
+                                    type="button"
+                                    disabled={isEditingIpftMatrix}
+                                    onClick={() => handleSelectIpftMatrixCell(row.battery, col)}
+                                    title={`${row.battery} — ${IPFT_MATRIX_COLUMN_META[col].shortLabel} নমিনাল তালিকা দেখতে ক্লিক করুন`}
+                                    className={`w-full py-1.5 px-1 rounded font-mono font-semibold tabular-nums transition-all ${
+                                      isEditingIpftMatrix
+                                        ? 'cursor-default opacity-75'
+                                        : 'cursor-pointer hover:ring-1 hover:ring-emerald-400/80 hover:bg-emerald-500/10'
+                                    } ${
+                                      active
+                                        ? 'ring-2 ring-emerald-500 bg-emerald-500/20 font-extrabold shadow-xs'
+                                        : ''
+                                    }`}
+                                  >
+                                    {padIpftTwoDigits(val)}
+                                  </button>
+                                </td>
+                              );
+                            };
+
+                            return (
+                              <tr
+                                key={row.battery}
+                                className={`transition-colors ${
+                                  isFilteredBty && !isEditingIpftMatrix
+                                    ? isLight
+                                      ? 'bg-emerald-50/40'
+                                      : 'bg-emerald-500/5'
+                                    : ''
+                                }`}
+                              >
+                                <td className={`py-1.5 px-2 text-left font-bold whitespace-nowrap border-r ${
+                                  isLight ? 'border-slate-200 text-slate-900' : 'border-slate-800 text-white'
+                                }`}>
+                                  <button
+                                    type="button"
+                                    disabled={isEditingIpftMatrix}
+                                    onClick={() =>
+                                      handleSelectIpftMatrixCell(
+                                        isFilteredBty ? 'All' : row.battery,
+                                        selectedIpftMatrixCell?.column || 'posted'
+                                      )
+                                    }
+                                    className={`text-left font-bold ${
+                                      isEditingIpftMatrix ? '' : 'cursor-pointer hover:text-emerald-500'
+                                    }`}
+                                  >
+                                    {row.battery}
+                                  </button>
+                                </td>
+                                {renderIpftBox('posted', row.posted, 'posted')}
+                                {renderIpftBox('atts', row.atts, 'atts')}
+                                {renderIpftBox('msn', row.msn, 'msn')}
+                                {renderIpftBox('catC', row.catC, 'catC')}
+                                {renderIpftBox('nceU', row.nceU, 'nceU')}
+                                {renderIpftBox('over45', row.over45, 'over45')}
+                                {renderIpftBox('offr', row.offr, 'offr')}
+                                {renderIpftBox(
+                                  'totalOut',
+                                  row.totalOut,
+                                  undefined,
+                                  isLight ? 'bg-slate-100/80 text-slate-900' : 'bg-slate-800/40 text-slate-100'
+                                )}
+                                {renderIpftBox(
+                                  'present',
+                                  row.present,
+                                  undefined,
+                                  isLight ? 'bg-cyan-50/60 text-cyan-800' : 'bg-cyan-500/5 text-cyan-300'
+                                )}
+                                {renderIpftBox(
+                                  'atnd',
+                                  row.atnd,
+                                  undefined,
+                                  isLight ? 'bg-indigo-50/60 text-indigo-800' : 'bg-indigo-500/5 text-indigo-300'
+                                )}
+                                {renderIpftBox(
+                                  'notAtnd',
+                                  row.notAtnd,
+                                  undefined,
+                                  isLight ? 'bg-amber-50/70 text-amber-800' : 'bg-amber-500/10 text-amber-300'
+                                )}
+                                {renderIpftBox(
+                                  'passed',
+                                  row.passed,
+                                  'passed',
+                                  isLight ? 'bg-emerald-50/50 text-emerald-800' : 'bg-emerald-500/5 text-emerald-300'
+                                )}
+                                {renderIpftBox(
+                                  'failed',
+                                  row.failed,
+                                  'failed',
+                                  isLight ? 'bg-rose-50/50 text-rose-800' : 'bg-rose-500/5 text-rose-300'
+                                )}
+                                <td className="py-2 px-1.5">
+                                  {isEditingIpftMatrix ? (
+                                    <input
+                                      type="text"
+                                      value={row.rmk}
+                                      onChange={(e) => handleUpdateDraftIpftCell(row.battery, 'rmk', e.target.value)}
+                                      placeholder="Rmk"
+                                      className={`w-16 px-1.5 py-0.5 text-xs rounded border focus:outline-none focus:border-emerald-500 ${
+                                        isLight
+                                          ? 'bg-white border-slate-300 text-slate-900'
+                                          : 'bg-slate-950 border-slate-700 text-white'
+                                      }`}
+                                    />
+                                  ) : (
+                                    <span className="text-[11px]">{row.rmk || '—'}</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+
+                          {/* Total Row */}
+                          <tr className={`border-t-2 font-bold ${
+                            isLight
+                              ? 'border-slate-300 bg-slate-100 text-slate-900'
+                              : 'border-slate-700 bg-slate-950 text-white'
+                          }`}>
+                            <td className="py-2 px-2 text-left font-extrabold border-r border-slate-200 dark:border-slate-800">
+                              <button
+                                type="button"
+                                disabled={isEditingIpftMatrix}
+                                onClick={() =>
+                                  handleSelectIpftMatrixCell(
+                                    'All',
+                                    selectedIpftMatrixCell?.column || 'posted'
+                                  )
+                                }
+                                className={`font-extrabold ${isEditingIpftMatrix ? '' : 'cursor-pointer hover:text-emerald-500'}`}
+                              >
+                                Total
+                              </button>
+                            </td>
+                            {(
+                              [
+                                { col: 'posted', val: activeIpftTotalRow.posted, cls: '' },
+                                { col: 'atts', val: activeIpftTotalRow.atts, cls: '' },
+                                { col: 'msn', val: activeIpftTotalRow.msn, cls: '' },
+                                { col: 'catC', val: activeIpftTotalRow.catC, cls: '' },
+                                { col: 'nceU', val: activeIpftTotalRow.nceU, cls: '' },
+                                { col: 'over45', val: activeIpftTotalRow.over45, cls: '' },
+                                { col: 'offr', val: activeIpftTotalRow.offr, cls: '' },
+                                { col: 'totalOut', val: activeIpftTotalRow.totalOut, cls: '' },
+                                { col: 'present', val: activeIpftTotalRow.present, cls: 'text-cyan-500' },
+                                { col: 'atnd', val: activeIpftTotalRow.atnd, cls: 'text-indigo-400' },
+                                { col: 'notAtnd', val: activeIpftTotalRow.notAtnd, cls: 'text-amber-500' },
+                                { col: 'passed', val: activeIpftTotalRow.passed, cls: 'text-emerald-500' },
+                                { col: 'failed', val: activeIpftTotalRow.failed, cls: 'text-rose-500' },
+                              ] as Array<{ col: IpftMatrixColumnKey; val: number; cls: string }>
+                            ).map(({ col, val, cls }) => {
+                              const active =
+                                !isEditingIpftMatrix &&
+                                selectedIpftMatrixCell?.battery === 'All' &&
+                                selectedIpftMatrixCell?.column === col;
+                              return (
+                                <td key={col} className={`p-0.5 ${cls}`}>
+                                  <button
+                                    type="button"
+                                    disabled={isEditingIpftMatrix}
+                                    onClick={() => handleSelectIpftMatrixCell('All', col)}
+                                    title={`Total — ${IPFT_MATRIX_COLUMN_META[col].shortLabel} নমিনাল তালিকা দেখতে ক্লিক করুন`}
+                                    className={`w-full py-2 px-1 rounded font-mono font-extrabold tabular-nums transition-all ${
+                                      isEditingIpftMatrix
+                                        ? 'cursor-default opacity-75'
+                                        : 'cursor-pointer hover:ring-1 hover:ring-emerald-400/80 hover:bg-emerald-500/15'
+                                    } ${
+                                      active
+                                        ? 'ring-2 ring-emerald-500 bg-emerald-500/20 shadow-xs'
+                                        : ''
+                                    }`}
+                                  >
+                                    {padIpftTwoDigits(val)}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                            <td className="py-2 px-1.5">—</td>
+                          </tr>
+                        </tbody>
+                      </table>
                     </div>
                   </div>
 
-                  <div className="relative">
-                    <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
-                      isLight ? 'text-slate-400' : 'text-slate-500'
-                    }`} />
-                    <input
-                      type="text"
-                      placeholder="সেনা নং বা নাম লিখুন..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-52 ${
-                        isLight
-                          ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
-                          : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
-                      }`}
-                    />
+                  {/* 2. NOMINAL ROLL SECTION BELOW MATRIX */}
+                  <div ref={ipftNominalSectionRef} className="space-y-3">
+                    {selectedIpftMatrixCell &&
+                    selectedIpftMatrixCell.column !== 'failed' &&
+                    selectedIpftMatrixCell.column !== 'notAtnd' &&
+                    ipftCategoryNominalData ? (
+                      /* Dynamic Category Nominal Roll Card when user clicks POSTED / ATTS / MSN / CAT-C / NCE/U / 45-OVER / OFFR / TOTUL OUT / PRESENT / ATND / PASSED */
+                      <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                      }`}>
+                        <div className={`px-4 py-3 border-b space-y-2.5 ${
+                          isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                        }`}>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                  {IPFT_MATRIX_COLUMN_META[selectedIpftMatrixCell.column].banglaTitle}
+                                </h3>
+                                <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
+                                  isLight
+                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                }`}>
+                                  {selectedIpftMatrixCell.battery === 'All'
+                                    ? 'সব ব্যাটারী (Total)'
+                                    : `${getIpftBanglaBattery(selectedIpftMatrixCell.battery)} (${selectedIpftMatrixCell.battery})`}
+                                </span>
+                                <span className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
+                                  isLight
+                                    ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                    : 'bg-slate-800 text-slate-200 border-slate-700'
+                                }`}>
+                                  ম্যাট্রিক্স: {padIpftTwoDigits(ipftCategoryNominalData.matrixCount)} · নমিনাল: {ipftCategoryNominalData.items.length} জন
+                                </span>
+                              </div>
+                              <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                {IPFT_MATRIX_COLUMN_META[selectedIpftMatrixCell.column].description}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                              <button
+                                type="button"
+                                disabled={isDownloadingIpftPdf}
+                                onClick={async () => {
+                                  setIsDownloadingIpftPdf(true);
+                                  try {
+                                    await downloadIpftCategoryNominalPdf({
+                                      titleBanner: activeIpftState.title,
+                                      dateLabel: formatIpftDateDDMMYYYY(activeIpftState.date),
+                                      title: IPFT_MATRIX_COLUMN_META[selectedIpftMatrixCell.column].banglaTitle,
+                                      categoryShort: IPFT_MATRIX_COLUMN_META[selectedIpftMatrixCell.column].shortLabel,
+                                      batteryLabel:
+                                        selectedIpftMatrixCell.battery === 'All'
+                                          ? 'সব ব্যাটারী (Total)'
+                                          : `${getIpftBanglaBattery(selectedIpftMatrixCell.battery)} (${selectedIpftMatrixCell.battery})`,
+                                      items: ipftCategoryNominalData.items,
+                                    });
+                                    showNotification('নমিনাল তালিকা PDF ডাউনলোড সম্পন্ন।');
+                                  } finally {
+                                    setIsDownloadingIpftPdf(false);
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>PDF</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  downloadIpftCategoryNominalExcel({
+                                    titleBanner: activeIpftState.title,
+                                    dateLabel: formatIpftDateDDMMYYYY(activeIpftState.date),
+                                    title: IPFT_MATRIX_COLUMN_META[selectedIpftMatrixCell.column].banglaTitle,
+                                    categoryShort: IPFT_MATRIX_COLUMN_META[selectedIpftMatrixCell.column].shortLabel,
+                                    batteryLabel:
+                                      selectedIpftMatrixCell.battery === 'All'
+                                        ? 'সব ব্যাটারী (Total)'
+                                        : `${getIpftBanglaBattery(selectedIpftMatrixCell.battery)} (${selectedIpftMatrixCell.battery})`,
+                                    items: ipftCategoryNominalData.items,
+                                  });
+                                  showNotification('নমিনাল তালিকা Excel ডাউনলোড সম্পন্ন।');
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5" />
+                                <span>Excel</span>
+                              </button>
+                              {!isGuest &&
+                                (selectedIpftMatrixCell.column === 'catC' ||
+                                  selectedIpftMatrixCell.column === 'over45') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsIpftQuickTagOpen((prev) => !prev)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>
+                                      {selectedIpftMatrixCell.column === 'catC'
+                                        ? 'CAT-C সদস্য যুক্ত'
+                                        : '45-OVER সদস্য যুক্ত'}
+                                    </span>
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedIpftMatrixCell(null);
+                                  setIpftFailedBtyFilter('All');
+                                  setIpftNaBtyFilter('All');
+                                }}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                                  isLight
+                                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                                }`}
+                              >
+                                ফেল ও অনুপস্থিত তালিকা
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Quick Tag Picker for CAT-C / 45-OVER */}
+                          {isIpftQuickTagOpen &&
+                            !isGuest &&
+                            (selectedIpftMatrixCell.column === 'catC' ||
+                              selectedIpftMatrixCell.column === 'over45') && (
+                              <div className={`p-3 rounded-lg border space-y-2 ${
+                                isLight
+                                  ? 'bg-amber-50/70 border-amber-200'
+                                  : 'bg-slate-900 border-amber-500/30'
+                              }`}>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={`text-xs font-semibold ${isLight ? 'text-amber-900' : 'text-amber-300'}`}>
+                                    ডাটাবেজ থেকে{' '}
+                                    {selectedIpftMatrixCell.column === 'catC' ? 'CAT-C' : '45-OVER'}{' '}
+                                    তালিকায় সদস্য যুক্ত করুন:
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsIpftQuickTagOpen(false)}
+                                    className="text-slate-400 hover:text-white cursor-pointer"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+                                <input
+                                  type="text"
+                                  placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
+                                  value={ipftQuickTagSearch}
+                                  onChange={(e) => setIpftQuickTagSearch(e.target.value)}
+                                  className={`w-full px-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 ${
+                                    isLight
+                                      ? 'bg-white border-slate-300 text-slate-900'
+                                      : 'bg-slate-950 border-slate-700 text-white'
+                                  }`}
+                                />
+                                <div className="max-h-40 overflow-y-auto divide-y divide-slate-800/40">
+                                  {ipftQuickTagCandidates.map((p) => (
+                                    <div
+                                      key={p.id}
+                                      className="py-1.5 px-2 flex items-center justify-between gap-2 text-xs"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <span className="font-mono font-bold text-amber-500 shrink-0">
+                                          {p.snkNo}
+                                        </span>
+                                        <RankBadge rank={p.rk} trade={p.trade} size="sm" />
+                                        <span className="truncate font-medium">{p.name}</span>
+                                        <span className="text-[10px] opacity-70 shrink-0">
+                                          ({getIpftBanglaBattery(p.battery)})
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleToggleIpftCategoryTag(
+                                            selectedIpftMatrixCell.column === 'catC'
+                                              ? 'catCSnkNos'
+                                              : 'over45SnkNos',
+                                            p.snkNo || p.id,
+                                            p.name,
+                                            'add'
+                                          )
+                                        }
+                                        className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                                      >
+                                        + যুক্ত
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                          {/* Battery Filter Pills & Search */}
+                          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+                            <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs flex-wrap ${
+                              isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
+                            }`}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSelectIpftMatrixCell('All', selectedIpftMatrixCell.column)
+                                }
+                                className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                  selectedIpftMatrixCell.battery === 'All'
+                                    ? 'bg-emerald-600 text-white font-semibold'
+                                    : isLight
+                                    ? 'text-slate-600 hover:text-slate-900'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                সব (
+                                {(Object.values(ipftCategoryNominalData.countsByBattery) as number[]).reduce(
+                                  (a, b) => a + b,
+                                  0
+                                )}
+                                )
+                              </button>
+                              {IPFT_BATTERY_ORDER.map((b) => {
+                                const isSel = selectedIpftMatrixCell.battery === b;
+                                return (
+                                  <button
+                                    key={b}
+                                    type="button"
+                                    onClick={() =>
+                                      handleSelectIpftMatrixCell(
+                                        isSel ? 'All' : b,
+                                        selectedIpftMatrixCell.column
+                                      )
+                                    }
+                                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                      isSel
+                                        ? 'bg-emerald-600 text-white font-semibold'
+                                        : isLight
+                                        ? 'text-slate-600 hover:text-slate-900'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    {getIpftBanglaBattery(b)} ({ipftCategoryNominalData.countsByBattery[b]})
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="relative">
+                              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                isLight ? 'text-slate-400' : 'text-slate-500'
+                              }`} />
+                              <input
+                                type="text"
+                                placeholder="সেনা নং, পদবী বা নাম খুঁজুন..."
+                                value={ipftCatSearch}
+                                onChange={(e) => setIpftCatSearch(e.target.value)}
+                                className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-56 ${
+                                  isLight
+                                    ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                                    : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="sticky top-0 z-10">
+                              <tr className={`border-b text-[11px] font-bold ${
+                                isLight
+                                  ? 'border-slate-200 bg-slate-100 text-slate-700'
+                                  : 'border-slate-800 bg-slate-950 text-slate-300'
+                              }`}>
+                                <th className="py-2.5 px-3 w-12 text-center">ক্র/নং</th>
+                                <th className="py-2.5 px-3">সেনা নং</th>
+                                <th className="py-2.5 px-3">পদবী ও ট্রেড</th>
+                                <th className="py-2.5 px-3">নাম</th>
+                                <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
+                                <th className="py-2.5 px-3 text-center">অবস্থান / বিবরণ</th>
+                                <th className="py-2.5 px-3 text-center">ক্যাটাগরী</th>
+                                {!isGuest &&
+                                  (selectedIpftMatrixCell.column === 'catC' ||
+                                    selectedIpftMatrixCell.column === 'over45') && (
+                                    <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
+                                  )}
+                              </tr>
+                            </thead>
+                            <tbody className={`divide-y ${
+                              isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'
+                            }`}>
+                              {ipftCategoryNominalData.items.length === 0 ? (
+                                <tr>
+                                  <td
+                                    colSpan={
+                                      !isGuest &&
+                                      (selectedIpftMatrixCell.column === 'catC' ||
+                                        selectedIpftMatrixCell.column === 'over45')
+                                        ? 8
+                                        : 7
+                                    }
+                                    className={`py-10 text-center text-xs ${
+                                      isLight ? 'text-slate-500' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {selectedIpftMatrixCell.column === 'catC' ||
+                                    selectedIpftMatrixCell.column === 'over45'
+                                      ? `ম্যাট্রিক্সে ${padIpftTwoDigits(
+                                          ipftCategoryNominalData.matrixCount
+                                        )} জন নির্ধারিত আছে — উপরে "+ যুক্ত" বাটনে ক্লিক করে ডাটাবেজ থেকে সদস্য ট্যাগ করুন।`
+                                      : 'এই ক্যাটাগরীতে কোনো সদস্য পাওয়া যায়নি।'}
+                                  </td>
+                                </tr>
+                              ) : (
+                                ipftCategoryNominalData.items.map((item, idx) => (
+                                  <tr
+                                    key={item.key}
+                                    className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}
+                                  >
+                                    <td className="py-2 px-3 text-center font-semibold">
+                                      {toBanglaDigits(idx + 1)}।
+                                    </td>
+                                    <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">
+                                      {item.snkNo}
+                                    </td>
+                                    <td className="py-2 px-3 whitespace-nowrap">
+                                      <RankBadge rank={item.rk} trade={item.trade} size="sm" />
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      {item.person ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => onViewDossier(item.person!)}
+                                          className={`hover:text-emerald-500 hover:underline font-medium text-left cursor-pointer ${
+                                            isLight ? 'text-slate-900' : 'text-white'
+                                          }`}
+                                        >
+                                          {item.name}
+                                        </button>
+                                      ) : (
+                                        <span>{item.name}</span>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                                      {getIpftBanglaBattery(item.battery)}
+                                    </td>
+                                    <td className="py-2 px-3 text-center">
+                                      <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
+                                        isLight
+                                          ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                          : 'bg-slate-800 text-slate-300 border-slate-700'
+                                      }`}>
+                                        {item.locationOrDetail}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                                      <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                        item.categoryLabel.includes('PASS')
+                                          ? isLight
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                          : item.categoryLabel.includes('FAIL')
+                                          ? isLight
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                          : isLight
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                      }`}>
+                                        {item.categoryLabel}
+                                      </span>
+                                    </td>
+                                    {!isGuest &&
+                                      (selectedIpftMatrixCell.column === 'catC' ||
+                                        selectedIpftMatrixCell.column === 'over45') && (
+                                        <td className="py-2 px-3 text-right">
+                                          {item.canUntagField && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleToggleIpftCategoryTag(
+                                                  item.canUntagField!,
+                                                  item.snkNo,
+                                                  item.name,
+                                                  'remove'
+                                                )
+                                              }
+                                              className="px-2 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[10px] font-semibold cursor-pointer"
+                                            >
+                                              বাদ দিন
+                                            </button>
+                                          )}
+                                        </td>
+                                      )}
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {/* TABLE 2: FAILED PARTY NOMINAL ROLL */}
+                        {(selectedIpftMatrixCell === null ||
+                          selectedIpftMatrixCell.column === 'failed') && (
+                          <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                            isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                          }`}>
+                            <div className={`px-4 py-3 border-b space-y-2.5 ${
+                              isLight ? 'bg-rose-50/50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                            }`}>
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                  <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                    {buildIpftBanglaSectionTitles(activeIpftState.biannual).failedHeading}
+                                  </h3>
+                                  <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                    ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · মোট {toBanglaDigits(activeIpftState.failedList.length)} জন (প্রদর্শিত {toBanglaDigits(filteredIpftFailedList.length)} জন)
+                                  </p>
+                                </div>
+
+                                {!isGuest && (
+                                  <button
+                                    type="button"
+                                    onClick={handleOpenAddIpftFailedModal}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>ফেল সদস্য যুক্ত করুন</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+                                <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs flex-wrap ${
+                                  isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
+                                }`}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIpftFailedBtyFilter('All')}
+                                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                      ipftFailedBtyFilter === 'All'
+                                        ? 'bg-rose-600 text-white font-semibold'
+                                        : isLight
+                                        ? 'text-slate-600 hover:text-slate-900'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    সব ({activeIpftState.failedList.length})
+                                  </button>
+                                  {IPFT_BATTERY_ORDER.map((b) => {
+                                    const isSel = ipftFailedBtyFilter === b;
+                                    return (
+                                      <button
+                                        key={b}
+                                        type="button"
+                                        onClick={() => setIpftFailedBtyFilter(isSel ? 'All' : b)}
+                                        className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                          isSel
+                                            ? 'bg-rose-600 text-white font-semibold'
+                                            : isLight
+                                            ? 'text-slate-600 hover:text-slate-900'
+                                            : 'text-slate-400 hover:text-slate-200'
+                                        }`}
+                                      >
+                                        {getIpftBanglaBattery(b)} ({ipftFailedCountsByBattery[b]})
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="relative">
+                                  <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                    isLight ? 'text-slate-400' : 'text-slate-500'
+                                  }`} />
+                                  <input
+                                    type="text"
+                                    placeholder="নাম, পদবী, বিষয় বা মন্তব্য..."
+                                    value={ipftFailedSearch}
+                                    onChange={(e) => setIpftFailedSearch(e.target.value)}
+                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-rose-500 w-full xl:w-56 ${
+                                      isLight
+                                        ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                                        : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs border-collapse">
+                                <thead>
+                                  <tr className={`border-b text-[11px] font-bold ${
+                                    isLight
+                                      ? 'border-slate-200 bg-slate-100/90 text-slate-700'
+                                      : 'border-slate-800 bg-slate-950/70 text-slate-300'
+                                  }`}>
+                                    <th className="py-2.5 px-2.5 w-12 text-center">ক্র/নং</th>
+                                    <th className="py-2.5 px-2.5">পদবী</th>
+                                    <th className="py-2.5 px-2.5">নাম</th>
+                                    <th className="py-2.5 px-2.5 text-center">ব্যাটারী</th>
+                                    <th className="py-2.5 px-2.5 text-center">অংশগ্রহণ করেছে</th>
+                                    <th className="py-2.5 px-2.5 text-center">ফেল এর বিষয় সমূহ</th>
+                                    <th className="py-2.5 px-2.5 text-center">শারীরিক সমস্যার কারন</th>
+                                    <th className="py-2.5 px-2.5 text-center">মন্তব্য</th>
+                                    {!isGuest && <th className="py-2.5 px-2.5 text-right">অ্যাকশন</th>}
+                                  </tr>
+                                </thead>
+                                <tbody className={`divide-y ${
+                                  isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'
+                                }`}>
+                                  {filteredIpftFailedList.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={isGuest ? 8 : 9}
+                                        className={`py-8 text-center text-xs ${
+                                          isLight ? 'text-slate-500' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        আইপিএফটি ফেল তালিকায় কোনো সদস্য নেই।
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    filteredIpftFailedList.map((entry, idx) => {
+                                      const isInlineEdit = editingIpftFailedId === entry.id;
+                                      const linkedPerson = entry.snkNo
+                                        ? findPerson(entry.snkNo, entry.personnelId)
+                                        : undefined;
+
+                                      if (isInlineEdit) {
+                                        return (
+                                          <tr
+                                            key={entry.id}
+                                            className={isLight ? 'bg-rose-50/70' : 'bg-rose-500/10'}
+                                          >
+                                            <td className="py-2 px-2.5 text-center font-semibold">
+                                              {toBanglaDigits(idx + 1)}।
+                                            </td>
+                                            <td className="py-2 px-1.5">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftFailRankTrade}
+                                                onChange={(e) => setInlineIpftFailRankTrade(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-1.5">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftFailName}
+                                                onChange={(e) => setInlineIpftFailName(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-1.5">
+                                              <select
+                                                value={inlineIpftFailBattery}
+                                                onChange={(e) => setInlineIpftFailBattery(e.target.value as IpftBatteryKey)}
+                                                className={`px-1.5 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              >
+                                                {IPFT_BATTERY_ORDER.map((b) => (
+                                                  <option key={b} value={b}>
+                                                    {getIpftBanglaBattery(b)}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </td>
+                                            <td className="py-2 px-1.5">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftFailAttempts}
+                                                onChange={(e) => setInlineIpftFailAttempts(e.target.value)}
+                                                className={`w-16 px-1.5 py-1 text-xs rounded border text-center ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-1.5">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftFailSubjects}
+                                                onChange={(e) => setInlineIpftFailSubjects(e.target.value)}
+                                                placeholder="বিষয়"
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-1.5">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftFailMedical}
+                                                onChange={(e) => setInlineIpftFailMedical(e.target.value)}
+                                                placeholder="কারন"
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-1.5">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftFailRemarks}
+                                                onChange={(e) => setInlineIpftFailRemarks(e.target.value)}
+                                                placeholder="মন্তব্য"
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                                              <div className="inline-flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleSaveInlineIpftFail(entry.id)}
+                                                  className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                                                >
+                                                  সেভ
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setEditingIpftFailedId(null)}
+                                                  className={`px-2 py-1 rounded text-[11px] cursor-pointer ${
+                                                    isLight ? 'bg-slate-200 text-slate-700' : 'bg-slate-800 text-slate-300'
+                                                  }`}
+                                                >
+                                                  বাতিল
+                                                </button>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      }
+
+                                      return (
+                                        <tr
+                                          key={entry.id}
+                                          className={`transition-colors ${
+                                            isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
+                                          }`}
+                                        >
+                                          <td className="py-2 px-2.5 text-center font-semibold">
+                                            {toBanglaDigits(idx + 1)}।
+                                          </td>
+                                          <td className="py-2 px-2.5 whitespace-nowrap">
+                                            {entry.rankTradeBn}
+                                          </td>
+                                          <td className="py-2 px-2.5">
+                                            {linkedPerson ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => onViewDossier(linkedPerson)}
+                                                className={`hover:text-emerald-500 hover:underline cursor-pointer text-left font-medium ${
+                                                  isLight ? 'text-slate-900' : 'text-white'
+                                                }`}
+                                                title={`${linkedPerson.snkNo} — ডসিয়ার দেখতে ক্লিক করুন`}
+                                              >
+                                                {entry.nameBn}
+                                              </button>
+                                            ) : (
+                                              <span>{entry.nameBn}</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-2.5 text-center whitespace-nowrap">
+                                            {getIpftBanglaBattery(entry.battery)}
+                                          </td>
+                                          <td className="py-2 px-2.5 text-center whitespace-nowrap font-semibold">
+                                            {entry.attemptsBn || '৩ বার'}
+                                          </td>
+                                          <td className="py-2 px-2.5 text-center">
+                                            {entry.failedSubjectsBn || (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-2.5 text-center">
+                                            {entry.medicalReasonBn || (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-2.5 text-center">
+                                            {entry.remarksBn || (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                          {!isGuest && (
+                                            <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                                              <div className="inline-flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handlePromoteIpftFailToPassed(entry)}
+                                                  className="px-2 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer"
+                                                  title="উত্তীর্ণ (Pass) হিসেবে আপডেট করুন"
+                                                >
+                                                  Pass
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleStartInlineEditIpftFail(entry)}
+                                                  className={`p-1 rounded transition-colors cursor-pointer ${
+                                                    isLight
+                                                      ? 'hover:bg-slate-200 text-slate-500 hover:text-slate-800'
+                                                      : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+                                                  }`}
+                                                  title="এডিট করুন"
+                                                >
+                                                  <Edit3 className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteIpftFailEntry(entry)}
+                                                  className={`p-1 rounded transition-colors cursor-pointer ${
+                                                    isLight
+                                                      ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
+                                                      : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                                  }`}
+                                                  title="তালিকা থেকে বাদ দিন"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            </td>
+                                          )}
+                                        </tr>
+                                      );
+                                    })
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* TABLE 3: NOT ATTENDED PARTY NOMINAL ROLL */}
+                        {(selectedIpftMatrixCell === null ||
+                          selectedIpftMatrixCell.column === 'notAtnd') && (
+                          <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                            isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                          }`}>
+                            <div className={`px-4 py-3 border-b space-y-2.5 ${
+                              isLight ? 'bg-amber-50/50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                            }`}>
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                  <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                    {buildIpftBanglaSectionTitles(activeIpftState.biannual).notAttendedHeading}
+                                  </h3>
+                                  <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                    ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · মোট {toBanglaDigits(activeIpftState.nonAttended.length)} জন (প্রদর্শিত {toBanglaDigits(filteredIpftNonAttended.length)} জন)
+                                  </p>
+                                </div>
+
+                                {!isGuest && (
+                                  <button
+                                    type="button"
+                                    onClick={handleOpenAddIpftNaModal}
+                                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>অনুপস্থিত সদস্য যুক্ত করুন</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+                                <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs flex-wrap ${
+                                  isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
+                                }`}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIpftNaBtyFilter('All')}
+                                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                      ipftNaBtyFilter === 'All'
+                                        ? 'bg-amber-600 text-white font-semibold'
+                                        : isLight
+                                        ? 'text-slate-600 hover:text-slate-900'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    সব ({activeIpftState.nonAttended.length})
+                                  </button>
+                                  {IPFT_BATTERY_ORDER.map((b) => {
+                                    const isSel = ipftNaBtyFilter === b;
+                                    return (
+                                      <button
+                                        key={b}
+                                        type="button"
+                                        onClick={() => setIpftNaBtyFilter(isSel ? 'All' : b)}
+                                        className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                          isSel
+                                            ? 'bg-amber-600 text-white font-semibold'
+                                            : isLight
+                                            ? 'text-slate-600 hover:text-slate-900'
+                                            : 'text-slate-400 hover:text-slate-200'
+                                        }`}
+                                      >
+                                        {getIpftBanglaBattery(b)} ({ipftNaCountsByBattery[b]})
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="relative">
+                                  <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                    isLight ? 'text-slate-400' : 'text-slate-500'
+                                  }`} />
+                                  <input
+                                    type="text"
+                                    placeholder="নাম, পদবী বা মন্তব্য..."
+                                    value={ipftNaSearch}
+                                    onChange={(e) => setIpftNaSearch(e.target.value)}
+                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-56 ${
+                                      isLight
+                                        ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                                        : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs border-collapse">
+                                <thead>
+                                  <tr className={`border-b text-[11px] font-bold ${
+                                    isLight
+                                      ? 'border-slate-200 bg-slate-100/90 text-slate-700'
+                                      : 'border-slate-800 bg-slate-950/70 text-slate-300'
+                                  }`}>
+                                    <th className="py-2.5 px-3 w-14 text-center">ক্র/নং</th>
+                                    <th className="py-2.5 px-3">পদবী</th>
+                                    <th className="py-2.5 px-3">নাম</th>
+                                    <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
+                                    <th className="py-2.5 px-3 text-center">মন্তব্য</th>
+                                    {!isGuest && <th className="py-2.5 px-3 text-right">অ্যাকশন</th>}
+                                  </tr>
+                                </thead>
+                                <tbody className={`divide-y ${
+                                  isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'
+                                }`}>
+                                  {filteredIpftNonAttended.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={isGuest ? 5 : 6}
+                                        className={`py-8 text-center text-xs ${
+                                          isLight ? 'text-slate-500' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        আইপিএফটি না করা কোনো সদস্য নেই।
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    filteredIpftNonAttended.map((entry, idx) => {
+                                      const isInlineEdit = editingIpftNaId === entry.id;
+                                      const linkedPerson = entry.snkNo
+                                        ? findPerson(entry.snkNo, entry.personnelId)
+                                        : undefined;
+
+                                      if (isInlineEdit) {
+                                        return (
+                                          <tr
+                                            key={entry.id}
+                                            className={isLight ? 'bg-amber-50/70' : 'bg-amber-500/10'}
+                                          >
+                                            <td className="py-2 px-3 text-center font-semibold">
+                                              {toBanglaDigits(idx + 1)}।
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftNaRankTrade}
+                                                onChange={(e) => setInlineIpftNaRankTrade(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftNaName}
+                                                onChange={(e) => setInlineIpftNaName(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <select
+                                                value={inlineIpftNaBattery}
+                                                onChange={(e) => setInlineIpftNaBattery(e.target.value as IpftBatteryKey)}
+                                                className={`px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              >
+                                                {IPFT_BATTERY_ORDER.map((b) => (
+                                                  <option key={b} value={b}>
+                                                    {getIpftBanglaBattery(b)} ({b})
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineIpftNaRemarks}
+                                                onChange={(e) => setInlineIpftNaRemarks(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-3 text-right">
+                                              <div className="inline-flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleSaveInlineIpftNa(entry.id)}
+                                                  className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                                                >
+                                                  সেভ
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setEditingIpftNaId(null)}
+                                                  className={`px-2 py-1 rounded text-[11px] cursor-pointer ${
+                                                    isLight ? 'bg-slate-200 text-slate-700' : 'bg-slate-800 text-slate-300'
+                                                  }`}
+                                                >
+                                                  বাতিল
+                                                </button>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      }
+
+                                      return (
+                                        <tr
+                                          key={entry.id}
+                                          className={`transition-colors ${
+                                            isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
+                                          }`}
+                                        >
+                                          <td className="py-2 px-3 text-center font-semibold">
+                                            {toBanglaDigits(idx + 1)}।
+                                          </td>
+                                          <td className="py-2 px-3 whitespace-nowrap">{entry.rankTradeBn}</td>
+                                          <td className="py-2 px-3">
+                                            {linkedPerson ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => onViewDossier(linkedPerson)}
+                                                className={`hover:text-emerald-500 hover:underline cursor-pointer text-left font-medium ${
+                                                  isLight ? 'text-slate-900' : 'text-white'
+                                                }`}
+                                                title={`${linkedPerson.snkNo} — ডসিয়ার দেখতে ক্লিক করুন`}
+                                              >
+                                                {entry.nameBn}
+                                              </button>
+                                            ) : (
+                                              <span>{entry.nameBn}</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-3 text-center whitespace-nowrap">
+                                            {getIpftBanglaBattery(entry.battery)}
+                                          </td>
+                                          <td className="py-2 px-3 text-center whitespace-nowrap">
+                                            <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
+                                              entry.remarksBn === 'হাজির'
+                                                ? isLight
+                                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                  : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                                                : isLight
+                                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                : 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                                            }`}>
+                                              {entry.remarksBn || '—'}
+                                            </span>
+                                          </td>
+                                          {!isGuest && (
+                                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                                              <div className="inline-flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleMarkIpftNaAttended(entry, 'Passed')}
+                                                  className="px-2 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer"
+                                                >
+                                                  Pass
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleMarkIpftNaAttended(entry, 'Failed')}
+                                                  className="px-2 py-0.5 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[10px] font-semibold cursor-pointer"
+                                                >
+                                                  Fail
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleStartInlineEditIpftNa(entry)}
+                                                  className={`p-1 rounded transition-colors cursor-pointer ${
+                                                    isLight
+                                                      ? 'hover:bg-slate-200 text-slate-500 hover:text-slate-800'
+                                                      : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+                                                  }`}
+                                                  title="এডিট করুন"
+                                                >
+                                                  <Edit3 className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteIpftNaEntry(entry)}
+                                                  className={`p-1 rounded transition-colors cursor-pointer ${
+                                                    isLight
+                                                      ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
+                                                      : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                                  }`}
+                                                  title="তালিকা থেকে বাদ দিন"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            </td>
+                                          )}
+                                        </tr>
+                                      );
+                                    })
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
+              ) : (
+                <>
+                  {/* Filter Bar inside IPFT Boards View */}
+                  <div className={`flex flex-col gap-3 border p-3 rounded-xl ${
+                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                  }`}>
+                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs ${
+                          isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
+                        }`}>
+                          {(['All', 'HQ Bty', 'P Bty', 'Q Bty', 'R Bty', 'EME'] as const).map((b) => (
+                            <button
+                              key={b}
+                              onClick={() => setBtyFilter(b)}
+                              className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                btyFilter === b
+                                  ? 'bg-emerald-600 text-white font-semibold shadow-xs'
+                                  : isLight
+                                  ? 'text-slate-600 hover:text-slate-900'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {b === 'All' ? 'সব' : b.replace(' Bty', '')}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-                {/* IPFT Appearance Count Filter Row */}
-                <div className={`flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t ${
-                  isLight ? 'border-slate-200' : 'border-slate-800'
-                }`}>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className={`text-[11px] font-semibold inline-flex items-center gap-1 ${
-                      isLight ? 'text-slate-600' : 'text-slate-400'
+                      <div className="relative">
+                        <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                          isLight ? 'text-slate-400' : 'text-slate-500'
+                        }`} />
+                        <input
+                          type="text"
+                          placeholder="সেনা নং বা নাম লিখুন..."
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-52 ${
+                            isLight
+                              ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                              : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className={`flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t ${
+                      isLight ? 'border-slate-200' : 'border-slate-800'
                     }`}>
-                      <Users className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>উপস্থিতির সংখ্যা (Times Appeared):</span>
-                    </span>
-                    {(
-                      [
-                        { id: 'All', label: 'সব' },
-                        { id: '0', label: `0 বার (${appearanceFilterCounts.zero})` },
-                        { id: '1', label: `1 বার (${appearanceFilterCounts.one})` },
-                        { id: '2', label: `2 বার (${appearanceFilterCounts.two})` },
-                        { id: '3+', label: `3+ বার (${appearanceFilterCounts.threePlus})` },
-                      ] as { id: IpftAppearanceFilter; label: string }[]
-                    ).map((af) => (
-                      <button
-                        key={af.id}
-                        type="button"
-                        onClick={() => {
-                          setIpftAppearanceFilter(af.id);
-                          if (af.id === '0') {
-                            setIpftResultFilter('All');
-                          }
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                          ipftAppearanceFilter === af.id
-                            ? 'bg-emerald-600 text-white border-emerald-500 font-semibold'
-                            : isLight
-                            ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                            : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
-                        }`}
-                      >
-                        {af.label}
-                      </button>
-                    ))}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-[11px] font-semibold inline-flex items-center gap-1 ${
+                          isLight ? 'text-slate-600' : 'text-slate-400'
+                        }`}>
+                          <Users className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>উপস্থিতির সংখ্যা (Times Appeared):</span>
+                        </span>
+                        {(
+                          [
+                            { id: 'All', label: 'সব' },
+                            { id: '0', label: `0 বার (${appearanceFilterCounts.zero})` },
+                            { id: '1', label: `1 বার (${appearanceFilterCounts.one})` },
+                            { id: '2', label: `2 বার (${appearanceFilterCounts.two})` },
+                            { id: '3+', label: `3+ বার (${appearanceFilterCounts.threePlus})` },
+                          ] as { id: IpftAppearanceFilter; label: string }[]
+                        ).map((af) => (
+                          <button
+                            key={af.id}
+                            type="button"
+                            onClick={() => {
+                              setIpftAppearanceFilter(af.id);
+                              if (af.id === '0') {
+                                setIpftResultFilter('All');
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                              ipftAppearanceFilter === af.id
+                                ? 'bg-emerald-600 text-white border-emerald-500 font-semibold'
+                                : isLight
+                                ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
+                            }`}
+                          >
+                            {af.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {hasActiveIpftFilters && (
+                        <button
+                          type="button"
+                          onClick={resetIpftFilters}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                            isLight
+                              ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                              : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                          }`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>ফিল্টার রিসেট</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {hasActiveIpftFilters && (
-                    <button
-                      type="button"
-                      onClick={resetIpftFilters}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                        isLight
-                          ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
-                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                      }`}
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>ফিল্টার রিসেট</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Main Records Table Card */}
-              <div className={`border rounded-xl overflow-hidden shadow-sm ${
-                isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
-              }`}>
-                {renderRecordsTable()}
-              </div>
+                  <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                  }`}>
+                    {renderRecordsTable()}
+                  </div>
+                </>
+              )}
             </div>
             )
           ) : isSpdMarchSelected ? (
@@ -4690,9 +7909,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
               );
             })()
           ) : selectedModule === 'RET' ? (
-            /* ==================== RET RIGHT PANEL (Year-wise + Year Summary Above Boards + Board-wise Personnel & Pass/Fail) ==================== */
+            /* ==================== RET RIGHT PANEL (Official RET STATE Matrix + Non-Attending List + Board Pass/Fail) ==================== */
             <div className="space-y-3">
-              {/* Year Header, Year Switcher & Year-Level Summary Boxes ABOVE Boards */}
+              {/* Top Header Card: RET STATE Title, Year Switcher, View Mode Tabs & Print/Edit Actions */}
               <div className={`border rounded-xl p-4 space-y-3 ${
                 isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-900 border-slate-800'
               }`}>
@@ -4702,116 +7921,1327 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <h2 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                        RET — {selectedRetYear}
+                        RET STATE–{selectedRetYear}
                       </h2>
                       <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
                         isLight
                           ? 'bg-amber-100 text-amber-900 border-amber-300'
                           : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                       }`}>
-                        {retBoardsInSelectedYear.length} বোর্ড · {retYearStats.appeared} জন অংশগ্রহণ
+                        DATE: {formatRetDateDDMMYYYY(isEditingRetMatrix ? draftRetDate : activeRetState.date)}
+                      </span>
+                      <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
+                        isLight
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      }`}>
+                        {activeRetTotalRow.atnd}/{activeRetTotalRow.present} উপস্থিত · {activeRetState.nonAttended.length} অনুপস্থিত
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      {selectedRetYear} সালের প্রস্তুতি মূল্যায়ন পরীক্ষা (RET) — বোর্ড তৈরি, পাস/ফেল ও অনুপস্থিত স্টেট
+                      {selectedRetYear} সালের প্রস্তুতি মূল্যায়ন পরীক্ষা (RET) — ব্যাটারীভিত্তিক স্টেট ও অংশগ্রহণ না করা পার্টির নামীয় তালিকা
                     </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                    <button
+                      type="button"
+                      disabled={isDownloadingRetPdf}
+                      onClick={async () => {
+                        setIsDownloadingRetPdf(true);
+                        try {
+                          await downloadRetStatePdf(activeRetState);
+                          showNotification(`RET STATE–${activeRetState.year} PDF ডাউনলোড সম্পন্ন।`);
+                        } finally {
+                          setIsDownloadingRetPdf(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{isDownloadingRetPdf ? 'তৈরি হচ্ছে...' : 'PDF ডাউনলোড'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        downloadRetStateExcel(activeRetState);
+                        showNotification(`RET STATE–${activeRetState.year} Excel ডাউনলোড সম্পন্ন।`);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shadow-xs"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Excel</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsRetPrintOpen(true)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        isLight
+                          ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                      }`}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>প্রিভিউ / প্রিন্ট</span>
+                    </button>
                   </div>
                 </div>
 
-                {/* Year Switcher Row */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {retYears.map((yr) => {
-                    const isSel = selectedRetYear === yr;
-                    const yrEntries = retYearCounts[yr] || 0;
-                    return (
-                      <button
-                        key={yr}
-                        type="button"
-                        onClick={() => handleSelectRetYear(yr)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                          isSel
-                            ? 'bg-amber-600 text-white border-amber-500 font-semibold'
-                            : isLight
-                            ? 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                            : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
-                        }`}
-                      >
-                        <span>{yr}</span>
-                        <span className={`text-[10px] ${
-                          isSel ? 'text-amber-100' : isLight ? 'text-slate-500' : 'text-slate-400'
-                        }`}>
-                          ({yrEntries})
-                        </span>
-                      </button>
-                    );
-                  })}
+                {/* Year Switcher + Sub-View Tabs */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {retYears.map((yr) => {
+                      const isSel = selectedRetYear === yr;
+                      const yrEntries = retYearCounts[yr] || 0;
+                      return (
+                        <button
+                          key={yr}
+                          type="button"
+                          onClick={() => handleSelectRetYear(yr)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                            isSel
+                              ? 'bg-amber-600 text-white border-amber-500 font-semibold'
+                              : isLight
+                              ? 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
+                          }`}
+                        >
+                          <span>{yr}</span>
+                          <span className={`text-[10px] ${
+                            isSel ? 'text-amber-100' : isLight ? 'text-slate-500' : 'text-slate-400'
+                          }`}>
+                            ({yrEntries})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className={`inline-flex items-center gap-1 p-1 rounded-lg border text-xs ${
+                    isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
+                  }`}>
+                    <button
+                      type="button"
+                      onClick={() => setRetViewMode('state')}
+                      className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
+                        retViewMode === 'state'
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : isLight
+                          ? 'text-slate-600 hover:text-slate-900'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      RET State ও অনুপস্থিত তালিকা
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRetViewMode('boards')}
+                      className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
+                        retViewMode === 'boards'
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : isLight
+                          ? 'text-slate-600 hover:text-slate-900'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      বোর্ড ও ফলাফল রেকর্ড ({retBoardsInSelectedYear.length})
+                    </button>
+                  </div>
                 </div>
 
-                {/* 4 Clickable Year Summary Boxes ABOVE Boards (Appeared, Passed, Failed, Not Appeared) */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(
-                    [
-                      {
-                        key: 'Appeared' as RetResultFilter,
-                        label: 'Appeared (উপস্থিত)',
-                        val: retYearStats.appeared,
-                        activeCls: 'border-cyan-500 bg-cyan-500/15 text-cyan-400',
-                        baseCls: isLight
-                          ? 'bg-slate-50 border-slate-200 text-cyan-700 hover:border-cyan-400'
-                          : 'bg-slate-950/70 border-slate-800 text-cyan-400 hover:border-cyan-500/40',
-                      },
-                      {
-                        key: 'Passed' as RetResultFilter,
-                        label: 'Passed (পাস)',
-                        val: retYearStats.passed,
-                        activeCls: 'border-emerald-500 bg-emerald-500/15 text-emerald-400',
-                        baseCls: isLight
-                          ? 'bg-slate-50 border-slate-200 text-emerald-700 hover:border-emerald-400'
-                          : 'bg-slate-950/70 border-slate-800 text-emerald-400 hover:border-emerald-500/40',
-                      },
-                      {
-                        key: 'Failed' as RetResultFilter,
-                        label: 'Failed (ফেল)',
-                        val: retYearStats.failed,
-                        activeCls: 'border-rose-500 bg-rose-500/15 text-rose-400',
-                        baseCls: isLight
-                          ? 'bg-slate-50 border-slate-200 text-rose-700 hover:border-rose-400'
-                          : 'bg-slate-950/70 border-slate-800 text-rose-400 hover:border-rose-500/40',
-                      },
-                      {
-                        key: 'Not Appeared' as RetResultFilter,
-                        label: 'Not Appeared (অনুপস্থিত)',
-                        val: retNotAppearedPersonnel.length,
-                        activeCls: 'border-amber-500 bg-amber-500/15 text-amber-400',
-                        baseCls: isLight
-                          ? 'bg-slate-50 border-slate-200 text-amber-700 hover:border-amber-400'
-                          : 'bg-slate-950/70 border-slate-800 text-amber-400 hover:border-amber-500/40',
-                      },
-                    ]
-                  ).map((box) => {
-                    const isActive = retResultFilter === box.key;
-                    return (
-                      <button
-                        key={box.key}
-                        type="button"
-                        onClick={() => setRetResultFilter(isActive ? 'All' : box.key)}
-                        className={`rounded-lg border p-2.5 text-left transition-all cursor-pointer ${
-                          isActive ? box.activeCls : box.baseCls
-                        }`}
-                      >
-                        <div className="text-lg font-bold font-mono tabular-nums leading-none">
-                          {box.val} <span className="text-xs font-normal">জন</span>
-                        </div>
-                        <div className={`text-[10px] font-medium mt-1 ${
-                          isLight ? 'text-slate-600' : 'text-slate-400'
-                        }`}>
-                          {box.label}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                {/* Official RET State View (PDF Layout) vs Boards View */}
+                {retViewMode === 'boards' && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                    {(
+                      [
+                        {
+                          key: 'Appeared' as RetResultFilter,
+                          label: 'Appeared (উপস্থিত)',
+                          val: retYearStats.appeared,
+                          activeCls: 'border-cyan-500 bg-cyan-500/15 text-cyan-400',
+                          baseCls: isLight
+                            ? 'bg-slate-50 border-slate-200 text-cyan-700 hover:border-cyan-400'
+                            : 'bg-slate-950/70 border-slate-800 text-cyan-400 hover:border-cyan-500/40',
+                        },
+                        {
+                          key: 'Passed' as RetResultFilter,
+                          label: 'Passed (পাস)',
+                          val: retYearStats.passed,
+                          activeCls: 'border-emerald-500 bg-emerald-500/15 text-emerald-400',
+                          baseCls: isLight
+                            ? 'bg-slate-50 border-slate-200 text-emerald-700 hover:border-emerald-400'
+                            : 'bg-slate-950/70 border-slate-800 text-emerald-400 hover:border-emerald-500/40',
+                        },
+                        {
+                          key: 'Failed' as RetResultFilter,
+                          label: 'Failed (ফেল)',
+                          val: retYearStats.failed,
+                          activeCls: 'border-rose-500 bg-rose-500/15 text-rose-400',
+                          baseCls: isLight
+                            ? 'bg-slate-50 border-slate-200 text-rose-700 hover:border-rose-400'
+                            : 'bg-slate-950/70 border-slate-800 text-rose-400 hover:border-rose-500/40',
+                        },
+                        {
+                          key: 'Not Appeared' as RetResultFilter,
+                          label: 'Not Appeared (অনুপস্থিত)',
+                          val: retNotAppearedPersonnel.length,
+                          activeCls: 'border-amber-500 bg-amber-500/15 text-amber-400',
+                          baseCls: isLight
+                            ? 'bg-slate-50 border-slate-200 text-amber-700 hover:border-amber-400'
+                            : 'bg-slate-950/70 border-slate-800 text-amber-400 hover:border-amber-500/40',
+                        },
+                      ]
+                    ).map((box) => {
+                      const isActive = retResultFilter === box.key;
+                      return (
+                        <button
+                          key={box.key}
+                          type="button"
+                          onClick={() => setRetResultFilter(isActive ? 'All' : box.key)}
+                          className={`rounded-lg border p-2.5 text-left transition-all cursor-pointer ${
+                            isActive ? box.activeCls : box.baseCls
+                          }`}
+                        >
+                          <div className="text-lg font-bold font-mono tabular-nums leading-none">
+                            {box.val} <span className="text-xs font-normal">জন</span>
+                          </div>
+                          <div className={`text-[10px] font-medium mt-1 ${
+                            isLight ? 'text-slate-600' : 'text-slate-400'
+                          }`}>
+                            {box.label}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
+
+              {retViewMode === 'state' ? (
+                <div className="space-y-3">
+                  {/* 1. OFFICIAL RET STATE BATTERY MATRIX TABLE */}
+                  <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                  }`}>
+                    {/* Toolbar above Matrix */}
+                    <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b ${
+                      isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
+                    }`}>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-xs font-bold tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                          RET STATE–{selectedRetYear}
+                        </span>
+                        <span className={`text-[11px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                          তারিখ:
+                        </span>
+                        <input
+                          type="date"
+                          disabled={isGuest}
+                          value={isEditingRetMatrix ? draftRetDate : activeRetState.date}
+                          onChange={(e) => handleRetStateDateChange(e.target.value)}
+                          className={`px-2 py-1 rounded border text-[11px] font-mono focus:outline-none focus:border-amber-500 ${
+                            isLight
+                              ? 'bg-white border-slate-300 text-slate-800'
+                              : 'bg-slate-900 border-slate-700 text-slate-200'
+                          }`}
+                        />
+                      </div>
+
+                      {!isGuest && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={handleSyncRetMatrixFromLiveDb}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              isLight
+                                ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                                : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                            }`}
+                            title="মাস্টার পার্সোনেল ও RET বোর্ড থেকে সংখ্যা গণনা করুন"
+                          >
+                            <RefreshCw className="w-3 h-3 text-cyan-500" />
+                            <span>Live DB Sync</span>
+                          </button>
+
+                          {isEditingRetMatrix ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setIsEditingRetMatrix(false)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                  isLight
+                                    ? 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                }`}
+                              >
+                                বাতিল
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={handleSaveRetMatrix}
+                                className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>সংরক্ষণ</span>
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={handleStartEditRetMatrix}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer ${
+                                isLight
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                                  : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>সংখ্যা এডিট</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Subtle interactive drill-down hint */}
+                    {!isEditingRetMatrix && (
+                      <div className={`px-4 py-1.5 border-b text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                        isLight
+                          ? 'bg-amber-50/60 border-slate-200 text-amber-900'
+                          : 'bg-amber-500/5 border-slate-800 text-amber-300/90'
+                      }`}>
+                        <span>
+                          যেকোনো সংখ্যা বক্সে ক্লিক করলে নিচে সেই ক্যাটাগরীর নমিনাল তালিকা দেখাবে।
+                        </span>
+                        {selectedRetMatrixCell.column !== 'notAtnd' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectRetMatrixCell('All', 'notAtnd')}
+                            className={`px-2 py-0.5 rounded font-semibold border cursor-pointer transition-colors ${
+                              isLight
+                                ? 'bg-white border-amber-300 text-amber-800 hover:bg-amber-100'
+                                : 'bg-slate-900 border-amber-500/40 text-amber-300 hover:bg-amber-500/20'
+                            }`}
+                          >
+                            NOT ATND তালিকা ({activeRetState.nonAttended.length}) দেখুন
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 14-Column Battery Summary Table */}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-center text-xs border-collapse">
+                        <thead>
+                          <tr className={`border-b text-[10px] font-mono font-bold uppercase tracking-wider ${
+                            isLight
+                              ? 'border-slate-300 bg-slate-100 text-slate-800'
+                              : 'border-slate-700 bg-slate-950 text-slate-200'
+                          }`}>
+                            <th className="py-2.5 px-2.5 text-left border-r border-slate-200 dark:border-slate-800">BTY</th>
+                            <th className="py-2.5 px-1.5">POSTED</th>
+                            <th className="py-2.5 px-1.5">ATTS</th>
+                            <th className="py-2.5 px-1.5">MSN</th>
+                            <th className="py-2.5 px-1.5">NCE/U</th>
+                            <th className="py-2.5 px-1.5">45-OVER</th>
+                            <th className="py-2.5 px-1.5">OFFR</th>
+                            <th className={`py-2.5 px-1.5 ${isLight ? 'bg-slate-200/70' : 'bg-slate-800/70'}`}>TOTAL OUT</th>
+                            <th className={`py-2.5 px-1.5 ${isLight ? 'bg-cyan-50 text-cyan-900' : 'bg-cyan-500/10 text-cyan-300'}`}>PRESENT</th>
+                            <th className={`py-2.5 px-1.5 ${isLight ? 'bg-indigo-50 text-indigo-900' : 'bg-indigo-500/10 text-indigo-300'}`}>ATND</th>
+                            <th className={`py-2.5 px-1.5 ${isLight ? 'bg-amber-50 text-amber-900' : 'bg-amber-500/10 text-amber-300'}`}>NOT ATND</th>
+                            <th className={`py-2.5 px-1.5 ${isLight ? 'bg-emerald-50 text-emerald-900' : 'bg-emerald-500/10 text-emerald-300'}`}>PASSED</th>
+                            <th className={`py-2.5 px-1.5 ${isLight ? 'bg-rose-50 text-rose-900' : 'bg-rose-500/10 text-rose-300'}`}>FAILED</th>
+                            <th className="py-2.5 px-2">RMK</th>
+                          </tr>
+                        </thead>
+                        <tbody className={`divide-y ${
+                          isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800 text-slate-200'
+                        }`}>
+                          {activeRetComputedRows.map((row) => {
+                            const isFilteredBty = selectedRetMatrixCell.battery === row.battery;
+                            const isBoxActive = (col: RetMatrixColumnKey) =>
+                              !isEditingRetMatrix &&
+                              selectedRetMatrixCell.battery === row.battery &&
+                              selectedRetMatrixCell.column === col;
+
+                            const renderInteractiveBox = (
+                              col: RetMatrixColumnKey,
+                              val: number,
+                              editableField?: 'posted' | 'atts' | 'msn' | 'nceU' | 'over45' | 'offr' | 'passed' | 'failed',
+                              baseBgCls = ''
+                            ) => {
+                              if (isEditingRetMatrix && editableField) {
+                                return (
+                                  <td className={`py-2 px-1.5 ${baseBgCls}`}>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={val}
+                                      onChange={(e) => handleUpdateDraftRetCell(row.battery, editableField, e.target.value)}
+                                      className={`w-12 px-1 py-0.5 text-center font-mono text-xs rounded border focus:outline-none focus:border-amber-500 ${
+                                        isLight
+                                          ? 'bg-white border-slate-300 text-slate-900'
+                                          : 'bg-slate-950 border-slate-700 text-white'
+                                      }`}
+                                    />
+                                  </td>
+                                );
+                              }
+                              const active = isBoxActive(col);
+                              return (
+                                <td className={`p-0.5 ${baseBgCls}`}>
+                                  <button
+                                    type="button"
+                                    disabled={isEditingRetMatrix}
+                                    onClick={() => handleSelectRetMatrixCell(row.battery, col)}
+                                    title={`${row.battery} — ${RET_MATRIX_COLUMN_META[col].shortLabel} নমিনাল তালিকা দেখতে ক্লিক করুন`}
+                                    className={`w-full py-1.5 px-1.5 rounded font-mono font-semibold tabular-nums transition-all ${
+                                      isEditingRetMatrix
+                                        ? 'cursor-default opacity-75'
+                                        : 'cursor-pointer hover:ring-1 hover:ring-amber-400/80 hover:bg-amber-500/10'
+                                    } ${
+                                      active
+                                        ? 'ring-2 ring-amber-500 bg-amber-500/20 font-extrabold shadow-xs'
+                                        : ''
+                                    }`}
+                                  >
+                                    {padRetTwoDigits(val)}
+                                  </button>
+                                </td>
+                              );
+                            };
+
+                            return (
+                              <tr
+                                key={row.battery}
+                                className={`transition-colors ${
+                                  isFilteredBty && !isEditingRetMatrix
+                                    ? isLight
+                                      ? 'bg-amber-50/40'
+                                      : 'bg-amber-500/5'
+                                    : ''
+                                }`}
+                              >
+                                <td className={`py-1.5 px-2.5 text-left font-bold whitespace-nowrap border-r ${
+                                  isLight ? 'border-slate-200 text-slate-900' : 'border-slate-800 text-white'
+                                }`}>
+                                  <button
+                                    type="button"
+                                    disabled={isEditingRetMatrix}
+                                    onClick={() =>
+                                      handleSelectRetMatrixCell(
+                                        isFilteredBty ? 'All' : row.battery,
+                                        selectedRetMatrixCell.column
+                                      )
+                                    }
+                                    className={`text-left font-bold ${
+                                      isEditingRetMatrix ? '' : 'cursor-pointer hover:text-amber-500'
+                                    }`}
+                                    title={
+                                      !isEditingRetMatrix
+                                        ? `${row.battery} (${RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].shortLabel}) ফিল্টার করুন`
+                                        : undefined
+                                    }
+                                  >
+                                    {row.battery}
+                                  </button>
+                                </td>
+                                {renderInteractiveBox('posted', row.posted, 'posted')}
+                                {renderInteractiveBox('atts', row.atts, 'atts')}
+                                {renderInteractiveBox('msn', row.msn, 'msn')}
+                                {renderInteractiveBox('nceU', row.nceU, 'nceU')}
+                                {renderInteractiveBox('over45', row.over45, 'over45')}
+                                {renderInteractiveBox('offr', row.offr, 'offr')}
+                                {renderInteractiveBox(
+                                  'totalOut',
+                                  row.totalOut,
+                                  undefined,
+                                  isLight ? 'bg-slate-100/80 text-slate-900' : 'bg-slate-800/40 text-slate-100'
+                                )}
+                                {renderInteractiveBox(
+                                  'present',
+                                  row.present,
+                                  undefined,
+                                  isLight ? 'bg-cyan-50/60 text-cyan-800' : 'bg-cyan-500/5 text-cyan-300'
+                                )}
+                                {renderInteractiveBox(
+                                  'atnd',
+                                  row.atnd,
+                                  undefined,
+                                  isLight ? 'bg-indigo-50/60 text-indigo-800' : 'bg-indigo-500/5 text-indigo-300'
+                                )}
+                                {renderInteractiveBox(
+                                  'notAtnd',
+                                  row.notAtnd,
+                                  undefined,
+                                  isLight ? 'bg-amber-50/70 text-amber-800' : 'bg-amber-500/10 text-amber-300'
+                                )}
+                                {renderInteractiveBox(
+                                  'passed',
+                                  row.passed,
+                                  'passed',
+                                  isLight ? 'bg-emerald-50/50 text-emerald-800' : 'bg-emerald-500/5 text-emerald-300'
+                                )}
+                                {renderInteractiveBox(
+                                  'failed',
+                                  row.failed,
+                                  'failed',
+                                  isLight ? 'bg-rose-50/50 text-rose-800' : 'bg-rose-500/5 text-rose-300'
+                                )}
+                                <td className="py-2 px-2">
+                                  {isEditingRetMatrix ? (
+                                    <input
+                                      type="text"
+                                      value={row.rmk}
+                                      onChange={(e) => handleUpdateDraftRetCell(row.battery, 'rmk', e.target.value)}
+                                      placeholder="RMK"
+                                      className={`w-20 px-1.5 py-0.5 text-xs rounded border focus:outline-none focus:border-amber-500 ${
+                                        isLight
+                                          ? 'bg-white border-slate-300 text-slate-900'
+                                          : 'bg-slate-950 border-slate-700 text-white'
+                                      }`}
+                                    />
+                                  ) : (
+                                    <span className="text-[11px]">{row.rmk || '—'}</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+
+                          {/* Total Row (every cell clickable to view all-battery nominal roll for that column) */}
+                          <tr className={`border-t-2 font-bold ${
+                            isLight
+                              ? 'border-slate-300 bg-slate-100 text-slate-900'
+                              : 'border-slate-700 bg-slate-950 text-white'
+                          }`}>
+                            <td className="py-2 px-2.5 text-left font-extrabold border-r border-slate-200 dark:border-slate-800">
+                              <button
+                                type="button"
+                                disabled={isEditingRetMatrix}
+                                onClick={() => handleSelectRetMatrixCell('All', selectedRetMatrixCell.column)}
+                                className={`font-extrabold ${isEditingRetMatrix ? '' : 'cursor-pointer hover:text-amber-500'}`}
+                                title="সব ব্যাটারীর নমিনাল দেখুন"
+                              >
+                                Total
+                              </button>
+                            </td>
+                            {(
+                              [
+                                { col: 'posted', val: activeRetTotalRow.posted, cls: '' },
+                                { col: 'atts', val: activeRetTotalRow.atts, cls: '' },
+                                { col: 'msn', val: activeRetTotalRow.msn, cls: '' },
+                                { col: 'nceU', val: activeRetTotalRow.nceU, cls: '' },
+                                { col: 'over45', val: activeRetTotalRow.over45, cls: '' },
+                                { col: 'offr', val: activeRetTotalRow.offr, cls: '' },
+                                { col: 'totalOut', val: activeRetTotalRow.totalOut, cls: '' },
+                                { col: 'present', val: activeRetTotalRow.present, cls: 'text-cyan-500' },
+                                { col: 'atnd', val: activeRetTotalRow.atnd, cls: 'text-indigo-400' },
+                                { col: 'notAtnd', val: activeRetTotalRow.notAtnd, cls: 'text-amber-500' },
+                                { col: 'passed', val: activeRetTotalRow.passed, cls: 'text-emerald-500' },
+                                { col: 'failed', val: activeRetTotalRow.failed, cls: 'text-rose-500' },
+                              ] as Array<{ col: RetMatrixColumnKey; val: number; cls: string }>
+                            ).map(({ col, val, cls }) => {
+                              const active =
+                                !isEditingRetMatrix &&
+                                selectedRetMatrixCell.battery === 'All' &&
+                                selectedRetMatrixCell.column === col;
+                              return (
+                                <td key={col} className={`p-0.5 ${cls}`}>
+                                  <button
+                                    type="button"
+                                    disabled={isEditingRetMatrix}
+                                    onClick={() => handleSelectRetMatrixCell('All', col)}
+                                    title={`Total — ${RET_MATRIX_COLUMN_META[col].shortLabel} নমিনাল তালিকা দেখতে ক্লিক করুন`}
+                                    className={`w-full py-2 px-1.5 rounded font-mono font-extrabold tabular-nums transition-all ${
+                                      isEditingRetMatrix
+                                        ? 'cursor-default opacity-75'
+                                        : 'cursor-pointer hover:ring-1 hover:ring-amber-400/80 hover:bg-amber-500/15'
+                                    } ${
+                                      active
+                                        ? 'ring-2 ring-amber-500 bg-amber-500/20 shadow-xs'
+                                        : ''
+                                    }`}
+                                  >
+                                    {padRetTwoDigits(val)}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                            <td className="py-2.5 px-2">—</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* 2. NOMINAL ROLL SECTION BELOW MATRIX (Dynamic by clicked box; defaults to NOT ATND) */}
+                  <div ref={retNominalSectionRef}>
+                    {selectedRetMatrixCell.column === 'notAtnd' ? (
+                      <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                      }`}>
+                        <div className={`px-4 py-3 border-b space-y-2.5 ${
+                          isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                        }`}>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                আরইটি অংশগ্রহণ না করা পার্টির নামীয় তালিকা
+                              </h3>
+                              <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · মোট {toBanglaDigits(activeRetState.nonAttended.length)} জন (প্রদর্শিত {toBanglaDigits(filteredRetNonAttended.length)} জন)
+                              </p>
+                            </div>
+
+                            {!isGuest && (
+                              <button
+                                type="button"
+                                onClick={handleOpenAddRetNaModal}
+                                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>অনুপস্থিত সদস্য যুক্ত করুন</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+                            <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs flex-wrap ${
+                              isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
+                            }`}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRetNaBtyFilter('All');
+                                  setSelectedRetMatrixCell({ battery: 'All', column: 'notAtnd' });
+                                }}
+                                className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                  retNaBtyFilter === 'All'
+                                    ? 'bg-amber-600 text-white font-semibold'
+                                    : isLight
+                                    ? 'text-slate-600 hover:text-slate-900'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                সব ({activeRetState.nonAttended.length})
+                              </button>
+                              {RET_BATTERY_ORDER.map((b) => {
+                                const isSel = retNaBtyFilter === b;
+                                return (
+                                  <button
+                                    key={b}
+                                    type="button"
+                                    onClick={() => {
+                                      const nextB = isSel ? 'All' : b;
+                                      setRetNaBtyFilter(nextB);
+                                      setSelectedRetMatrixCell({ battery: nextB, column: 'notAtnd' });
+                                    }}
+                                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                      isSel
+                                        ? 'bg-amber-600 text-white font-semibold'
+                                        : isLight
+                                        ? 'text-slate-600 hover:text-slate-900'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    {getRetBanglaBattery(b)} ({retNaCountsByBattery[b]})
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="relative">
+                              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                isLight ? 'text-slate-400' : 'text-slate-500'
+                              }`} />
+                              <input
+                                type="text"
+                                placeholder="নাম, পদবী, অবস্থান বা মন্তব্য..."
+                                value={retNaSearch}
+                                onChange={(e) => setRetNaSearch(e.target.value)}
+                                className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-56 ${
+                                  isLight
+                                    ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                                    : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                              <tr className={`border-b text-[11px] font-bold ${
+                                isLight
+                                  ? 'border-slate-200 bg-slate-100/90 text-slate-700'
+                                  : 'border-slate-800 bg-slate-950/70 text-slate-300'
+                              }`}>
+                                <th className="py-2.5 px-3 w-14 text-center">ক্র/নং</th>
+                                <th className="py-2.5 px-3">পদবী</th>
+                                <th className="py-2.5 px-3">নাম</th>
+                                <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
+                                <th className="py-2.5 px-3 text-center">অবস্থান</th>
+                                <th className="py-2.5 px-3 text-center">মন্তব্য</th>
+                                {!isGuest && <th className="py-2.5 px-3 text-right">অ্যাকশন</th>}
+                              </tr>
+                            </thead>
+                            <tbody className={`divide-y ${
+                              isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'
+                            }`}>
+                              {filteredRetNonAttended.length === 0 ? (
+                                <tr>
+                                  <td
+                                    colSpan={isGuest ? 6 : 7}
+                                    className={`py-10 text-center text-xs ${
+                                      isLight ? 'text-slate-500' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {activeRetState.nonAttended.length === 0
+                                      ? 'এই বছরে আরইটি অনুপস্থিত তালিকায় কোনো সদস্য নেই।'
+                                      : 'নির্ধারিত ফিল্টার অনুযায়ী কোনো সদস্য পাওয়া যায়নি।'}
+                                  </td>
+                                </tr>
+                              ) : (
+                                filteredRetNonAttended.map((entry, idx) => {
+                                  const isInlineEdit = editingRetNaId === entry.id;
+                                  const linkedPerson = entry.snkNo
+                                    ? findPerson(entry.snkNo, entry.personnelId)
+                                    : undefined;
+
+                                  if (isInlineEdit) {
+                                    return (
+                                      <tr
+                                        key={entry.id}
+                                        className={isLight ? 'bg-amber-50/70' : 'bg-amber-500/10'}
+                                      >
+                                        <td className="py-2 px-3 text-center font-semibold">
+                                          {toBanglaDigits(idx + 1)}।
+                                        </td>
+                                        <td className="py-2 px-2">
+                                          <input
+                                            type="text"
+                                            value={inlineRetNaRankTrade}
+                                            onChange={(e) => setInlineRetNaRankTrade(e.target.value)}
+                                            className={`w-full px-2 py-1 text-xs rounded border ${
+                                              isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                            }`}
+                                          />
+                                        </td>
+                                        <td className="py-2 px-2">
+                                          <input
+                                            type="text"
+                                            value={inlineRetNaName}
+                                            onChange={(e) => setInlineRetNaName(e.target.value)}
+                                            className={`w-full px-2 py-1 text-xs rounded border ${
+                                              isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                            }`}
+                                          />
+                                        </td>
+                                        <td className="py-2 px-2">
+                                          <select
+                                            value={inlineRetNaBattery}
+                                            onChange={(e) => setInlineRetNaBattery(e.target.value as RetBatteryKey)}
+                                            className={`px-2 py-1 text-xs rounded border ${
+                                              isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                            }`}
+                                          >
+                                            {RET_BATTERY_ORDER.map((b) => (
+                                              <option key={b} value={b}>
+                                                {getRetBanglaBattery(b)} ({b})
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </td>
+                                        <td className="py-2 px-2">
+                                          <input
+                                            type="text"
+                                            value={inlineRetNaLocation}
+                                            onChange={(e) => setInlineRetNaLocation(e.target.value)}
+                                            className={`w-full px-2 py-1 text-xs rounded border ${
+                                              isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                            }`}
+                                          />
+                                        </td>
+                                        <td className="py-2 px-2">
+                                          <div className="flex items-center gap-1.5">
+                                            <input
+                                              type="text"
+                                              value={inlineRetNaRemarks}
+                                              onChange={(e) => setInlineRetNaRemarks(e.target.value)}
+                                              placeholder="মন্তব্য"
+                                              className={`w-full px-2 py-1 text-xs rounded border ${
+                                                isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                              }`}
+                                            />
+                                            <label className="inline-flex items-center gap-1 text-[10px] shrink-0 cursor-pointer">
+                                              <input
+                                                type="checkbox"
+                                                checked={inlineRetNaBold}
+                                                onChange={(e) => setInlineRetNaBold(e.target.checked)}
+                                              />
+                                              <span>Bold</span>
+                                            </label>
+                                          </div>
+                                        </td>
+                                        <td className="py-2 px-3 text-right">
+                                          <div className="inline-flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => handleSaveInlineRetNa(entry.id)}
+                                              className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                                            >
+                                              সেভ
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingRetNaId(null)}
+                                              className={`px-2 py-1 rounded text-[11px] border cursor-pointer ${
+                                                isLight ? 'bg-white border-slate-300 text-slate-700' : 'bg-slate-800 border-slate-700 text-slate-300'
+                                              }`}
+                                            >
+                                              বাতিল
+                                            </button>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  }
+
+                                  return (
+                                    <tr
+                                      key={entry.id}
+                                      className={`transition-colors ${
+                                        entry.isBold ? 'font-bold' : ''
+                                      } ${
+                                        isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
+                                      }`}
+                                    >
+                                      <td className={`py-2 px-3 text-center ${
+                                        isLight ? 'text-slate-600' : 'text-slate-400'
+                                      }`}>
+                                        {toBanglaDigits(idx + 1)}।
+                                      </td>
+                                      <td className="py-2 px-3 whitespace-nowrap">{entry.rankTradeBn}</td>
+                                      <td className="py-2 px-3">
+                                        {linkedPerson ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => onViewDossier(linkedPerson)}
+                                            className={`hover:text-amber-500 hover:underline cursor-pointer text-left ${
+                                              entry.isBold ? 'font-bold' : 'font-medium'
+                                            } ${isLight ? 'text-slate-900' : 'text-white'}`}
+                                            title={`${linkedPerson.snkNo} — ডসিয়ার দেখতে ক্লিক করুন`}
+                                          >
+                                            {entry.nameBn}
+                                          </button>
+                                        ) : (
+                                          <span className={isLight ? 'text-slate-900' : 'text-white'}>
+                                            {entry.nameBn}
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="py-2 px-3 text-center whitespace-nowrap">
+                                        {getRetBanglaBattery(entry.battery)}
+                                      </td>
+                                      <td className="py-2 px-3 text-center whitespace-nowrap">
+                                        <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
+                                          entry.locationBn === 'হাজির'
+                                            ? isLight
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                              : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                                            : isLight
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                                        }`}>
+                                          {entry.locationBn}
+                                        </span>
+                                      </td>
+                                      <td className="py-2 px-3 text-center">
+                                        {entry.remarksBn ? (
+                                          <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
+                                            isLight
+                                              ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                                          }`}>
+                                            {entry.remarksBn}
+                                          </span>
+                                        ) : (
+                                          <span className="text-slate-400">—</span>
+                                        )}
+                                      </td>
+                                      {!isGuest && (
+                                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                                          <div className="inline-flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => handleMarkRetNaAttended(entry, 'Passed')}
+                                              className="px-2 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer"
+                                              title="অংশগ্রহণ ও পাস হিসেবে চিহ্নিত করুন"
+                                            >
+                                              Pass
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleMarkRetNaAttended(entry, 'Failed')}
+                                              className="px-2 py-0.5 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[10px] font-semibold cursor-pointer"
+                                              title="অংশগ্রহণ ও ফেল হিসেবে চিহ্নিত করুন"
+                                            >
+                                              Fail
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleStartInlineEditRetNa(entry)}
+                                              className={`p-1 rounded transition-colors cursor-pointer ${
+                                                isLight
+                                                  ? 'hover:bg-slate-200 text-slate-500 hover:text-slate-800'
+                                                  : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+                                              }`}
+                                              title="এডিট করুন"
+                                            >
+                                              <Edit3 className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleDeleteRetNaEntry(entry)}
+                                              className={`p-1 rounded transition-colors cursor-pointer ${
+                                                isLight
+                                                  ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
+                                                  : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                              }`}
+                                              title="তালিকা থেকে বাদ দিন"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        </td>
+                                      )}
+                                    </tr>
+                                  );
+                                })
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : (
+                      /* Dynamic Category Nominal Roll Card when user clicks any other box in the matrix */
+                      <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                      }`}>
+                        <div className={`px-4 py-3 border-b space-y-2.5 ${
+                          isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                        }`}>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                  {RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].banglaTitle}
+                                </h3>
+                                <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
+                                  isLight
+                                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                }`}>
+                                  {selectedRetMatrixCell.battery === 'All'
+                                    ? 'সব ব্যাটারী (Total)'
+                                    : `${getRetBanglaBattery(selectedRetMatrixCell.battery)} (${selectedRetMatrixCell.battery})`}
+                                </span>
+                                <span className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
+                                  isLight
+                                    ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                    : 'bg-slate-800 text-slate-200 border-slate-700'
+                                }`}>
+                                  ম্যাট্রিক্স: {padRetTwoDigits(retCategoryNominalData.matrixCount)} · নমিনাল: {retCategoryNominalData.items.length} জন
+                                </span>
+                              </div>
+                              <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                {RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].description}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                              <button
+                                type="button"
+                                disabled={isDownloadingRetPdf}
+                                onClick={async () => {
+                                  setIsDownloadingRetPdf(true);
+                                  try {
+                                    await downloadRetCategoryNominalPdf({
+                                      year: activeRetState.year,
+                                      dateLabel: formatRetDateDDMMYYYY(activeRetState.date),
+                                      title: RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].banglaTitle,
+                                      categoryShort: RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].shortLabel,
+                                      batteryLabel:
+                                        selectedRetMatrixCell.battery === 'All'
+                                          ? 'সব ব্যাটারী (Total)'
+                                          : `${getRetBanglaBattery(selectedRetMatrixCell.battery)} (${selectedRetMatrixCell.battery})`,
+                                      items: retCategoryNominalData.items,
+                                    });
+                                    showNotification('নমিনাল তালিকা PDF ডাউনলোড সম্পন্ন।');
+                                  } finally {
+                                    setIsDownloadingRetPdf(false);
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>PDF</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  downloadRetCategoryNominalExcel({
+                                    year: activeRetState.year,
+                                    dateLabel: formatRetDateDDMMYYYY(activeRetState.date),
+                                    title: RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].banglaTitle,
+                                    categoryShort: RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].shortLabel,
+                                    batteryLabel:
+                                      selectedRetMatrixCell.battery === 'All'
+                                        ? 'সব ব্যাটারী (Total)'
+                                        : `${getRetBanglaBattery(selectedRetMatrixCell.battery)} (${selectedRetMatrixCell.battery})`,
+                                    items: retCategoryNominalData.items,
+                                  });
+                                  showNotification('নমিনাল তালিকা Excel ডাউনলোড সম্পন্ন।');
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5" />
+                                <span>Excel</span>
+                              </button>
+                              {!isGuest &&
+                                (selectedRetMatrixCell.column === 'over45' ||
+                                  selectedRetMatrixCell.column === 'failed') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsRetQuickTagOpen((prev) => !prev)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>
+                                      {selectedRetMatrixCell.column === 'over45'
+                                        ? '45-OVER সদস্য যুক্ত'
+                                        : 'Failed সদস্য যুক্ত'}
+                                    </span>
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => handleSelectRetMatrixCell('All', 'notAtnd')}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                                  isLight
+                                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                                }`}
+                              >
+                                NOT ATND তালিকা ({activeRetState.nonAttended.length})
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Quick Tag Picker for 45-OVER / FAILED */}
+                          {isRetQuickTagOpen &&
+                            !isGuest &&
+                            (selectedRetMatrixCell.column === 'over45' ||
+                              selectedRetMatrixCell.column === 'failed') && (
+                              <div className={`p-3 rounded-lg border space-y-2 ${
+                                isLight
+                                  ? 'bg-amber-50/70 border-amber-200'
+                                  : 'bg-slate-900 border-amber-500/30'
+                              }`}>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={`text-xs font-semibold ${isLight ? 'text-amber-900' : 'text-amber-300'}`}>
+                                    ডাটাবেজ থেকে{' '}
+                                    {selectedRetMatrixCell.column === 'over45' ? '45-OVER' : 'FAILED'}{' '}
+                                    তালিকায় সদস্য যুক্ত করুন:
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsRetQuickTagOpen(false)}
+                                    className="text-slate-400 hover:text-white cursor-pointer"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+                                <input
+                                  type="text"
+                                  placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
+                                  value={retQuickTagSearch}
+                                  onChange={(e) => setRetQuickTagSearch(e.target.value)}
+                                  className={`w-full px-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 ${
+                                    isLight
+                                      ? 'bg-white border-slate-300 text-slate-900'
+                                      : 'bg-slate-950 border-slate-700 text-white'
+                                  }`}
+                                />
+                                <div className="max-h-40 overflow-y-auto divide-y divide-slate-800/40">
+                                  {retQuickTagCandidates.map((p) => (
+                                    <div
+                                      key={p.id}
+                                      className="py-1.5 px-2 flex items-center justify-between gap-2 text-xs"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <span className="font-mono font-bold text-amber-500 shrink-0">
+                                          {p.snkNo}
+                                        </span>
+                                        <RankBadge rank={p.rk} trade={p.trade} size="sm" />
+                                        <span className="truncate font-medium">{p.name}</span>
+                                        <span className="text-[10px] opacity-70 shrink-0">
+                                          ({getRetBanglaBattery(p.battery)})
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleToggleRetCategoryTag(
+                                            selectedRetMatrixCell.column === 'over45'
+                                              ? 'over45SnkNos'
+                                              : 'failedSnkNos',
+                                            p.snkNo || p.id,
+                                            p.name,
+                                            'add'
+                                          )
+                                        }
+                                        className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                                      >
+                                        + যুক্ত
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                          {/* Battery Filter Pills & Search */}
+                          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+                            <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs flex-wrap ${
+                              isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
+                            }`}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSelectRetMatrixCell('All', selectedRetMatrixCell.column)
+                                }
+                                className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                  selectedRetMatrixCell.battery === 'All'
+                                    ? 'bg-amber-600 text-white font-semibold'
+                                    : isLight
+                                    ? 'text-slate-600 hover:text-slate-900'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                সব (
+                                {(Object.values(retCategoryNominalData.countsByBattery) as number[]).reduce(
+                                  (a, b) => a + b,
+                                  0
+                                )}
+                                )
+                              </button>
+                              {RET_BATTERY_ORDER.map((b) => {
+                                const isSel = selectedRetMatrixCell.battery === b;
+                                return (
+                                  <button
+                                    key={b}
+                                    type="button"
+                                    onClick={() =>
+                                      handleSelectRetMatrixCell(
+                                        isSel ? 'All' : b,
+                                        selectedRetMatrixCell.column
+                                      )
+                                    }
+                                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                      isSel
+                                        ? 'bg-amber-600 text-white font-semibold'
+                                        : isLight
+                                        ? 'text-slate-600 hover:text-slate-900'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    {getRetBanglaBattery(b)} ({retCategoryNominalData.countsByBattery[b]})
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="relative">
+                              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                isLight ? 'text-slate-400' : 'text-slate-500'
+                              }`} />
+                              <input
+                                type="text"
+                                placeholder="সেনা নং, পদবী, নাম বা অবস্থান..."
+                                value={retCatSearch}
+                                onChange={(e) => setRetCatSearch(e.target.value)}
+                                className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-60 ${
+                                  isLight
+                                    ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                                    : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="sticky top-0 z-10">
+                              <tr className={`border-b text-[11px] font-bold ${
+                                isLight
+                                  ? 'border-slate-200 bg-slate-100 text-slate-700'
+                                  : 'border-slate-800 bg-slate-950 text-slate-300'
+                              }`}>
+                                <th className="py-2.5 px-3 w-12 text-center">ক্র/নং</th>
+                                <th className="py-2.5 px-3">সেনা নং</th>
+                                <th className="py-2.5 px-3">পদবী ও ট্রেড</th>
+                                <th className="py-2.5 px-3">নাম</th>
+                                <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
+                                <th className="py-2.5 px-3 text-center">অবস্থান / বিবরণ</th>
+                                <th className="py-2.5 px-3 text-center">ক্যাটাগরী</th>
+                                <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
+                              </tr>
+                            </thead>
+                            <tbody className={`divide-y ${
+                              isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'
+                            }`}>
+                              {retCategoryNominalData.items.length === 0 ? (
+                                <tr>
+                                  <td
+                                    colSpan={8}
+                                    className={`py-10 text-center text-xs space-y-1 ${
+                                      isLight ? 'text-slate-500' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    <p>
+                                      এই ক্যাটাগরীতে ডাটাবেজ বা বোর্ড রেকর্ডে কোনো সদস্য পাওয়া যায়নি।
+                                    </p>
+                                    {(selectedRetMatrixCell.column === 'over45' ||
+                                      selectedRetMatrixCell.column === 'failed') &&
+                                      !isGuest && (
+                                        <p className="text-[11px] text-amber-500">
+                                          উপরের &ldquo;যুক্ত&rdquo; বাটনে ক্লিক করে সরাসরি এই তালিকায় সদস্য ট্যাগ করতে পারবেন।
+                                        </p>
+                                      )}
+                                  </td>
+                                </tr>
+                              ) : (
+                                retCategoryNominalData.items.map((item, idx) => (
+                                  <tr
+                                    key={item.key}
+                                    className={`transition-colors ${
+                                      isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
+                                    }`}
+                                  >
+                                    <td className={`py-2 px-3 text-center ${
+                                      isLight ? 'text-slate-500' : 'text-slate-400'
+                                    }`}>
+                                      {toBanglaDigits(idx + 1)}।
+                                    </td>
+                                    <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${
+                                      isLight ? 'text-amber-700' : 'text-amber-400'
+                                    }`}>
+                                      {item.snkNo}
+                                    </td>
+                                    <td className="py-2 px-3 whitespace-nowrap">
+                                      <RankBadge rank={item.rk} trade={item.trade} size="sm" />
+                                    </td>
+                                    <td className="py-2 px-3 font-medium">
+                                      {item.person ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => onViewDossier(item.person!)}
+                                          className={`hover:text-amber-500 hover:underline cursor-pointer text-left font-medium ${
+                                            isLight ? 'text-slate-900' : 'text-white'
+                                          }`}
+                                          title="সদস্যের পূর্ণাঙ্গ ডসিয়ার দেখুন"
+                                        >
+                                          {item.name}
+                                        </button>
+                                      ) : (
+                                        <span>{item.name}</span>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                                      {getRetBanglaBattery(item.battery)}
+                                    </td>
+                                    <td className="py-2 px-3 text-center text-[11px]">
+                                      <span className={`inline-block px-2 py-0.5 rounded border ${
+                                        isLight
+                                          ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                          : 'bg-slate-800 text-slate-300 border-slate-700'
+                                      }`}>
+                                        {item.locationOrDetail}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                                      <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                                        item.categoryLabel.includes('FAILED')
+                                          ? isLight
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                          : item.categoryLabel.includes('PASSED') || item.categoryLabel === 'PRESENT'
+                                          ? isLight
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                          : isLight
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                      }`}>
+                                        {item.categoryLabel}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-right whitespace-nowrap">
+                                      <div className="inline-flex items-center gap-1">
+                                        {item.person && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onViewDossier(item.person!)}
+                                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                              isLight
+                                                ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                                : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                                            }`}
+                                          >
+                                            ডসিয়ার
+                                          </button>
+                                        )}
+                                        {!isGuest && item.canUntagField && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleToggleRetCategoryTag(
+                                                item.canUntagField!,
+                                                item.snkNo,
+                                                item.name,
+                                                'remove'
+                                              )
+                                            }
+                                            className={`p-1 rounded transition-colors cursor-pointer ${
+                                              isLight
+                                                ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
+                                                : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                            }`}
+                                            title="ট্যাগ থেকে বাদ দিন"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
 
               {/* Filter Bar + Create New Board Button */}
               <div className={`flex flex-col gap-3 border p-3 rounded-xl ${
@@ -5540,6 +9970,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     })
                   )}
                 </div>
+              )}
+                </>
               )}
             </div>
           ) : (
@@ -6462,6 +10894,607 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           </div>
         </div>
       )}
+
+      {/* ==================== MODAL 5: ADD RET NON-ATTENDING SOLDIER ==================== */}
+      {isRetNaModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className={`relative w-full max-w-md max-h-[92vh] overflow-y-auto border rounded-xl shadow-xl p-5 space-y-4 ${
+            isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-slate-800 text-white'
+          }`}>
+            <div className={`flex items-center justify-between pb-3 border-b ${
+              isLight ? 'border-slate-200' : 'border-slate-800'
+            }`}>
+              <h3 className={`text-sm font-bold flex items-center gap-2 ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                <Users className="w-4 h-4 text-amber-500" />
+                <span>আরইটি অনুপস্থিত সদস্য যুক্ত করুন</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsRetNaModalOpen(false)}
+                className={`p-1 rounded cursor-pointer ${
+                  isLight ? 'text-slate-400 hover:text-slate-700 hover:bg-slate-100' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewRetNa} className="space-y-3 text-xs">
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  সৈনিক খুঁজুন (ঐচ্ছিক — ডাটাবেজ থেকে অটো-ফিল)
+                </label>
+                <div className="relative">
+                  <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${
+                    isLight ? 'text-slate-400' : 'text-slate-500'
+                  }`} />
+                  <input
+                    type="text"
+                    value={retNaSoldierSearch}
+                    onChange={(e) => setRetNaSoldierSearch(e.target.value)}
+                    placeholder="সেনা নং বা নাম লিখুন..."
+                    className={`w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                        : 'bg-slate-950 border-slate-800 text-white placeholder-slate-500'
+                    }`}
+                  />
+                </div>
+                {retNaSoldierSearch.trim().length > 0 && (
+                  <div className={`mt-1.5 max-h-36 overflow-y-auto rounded-lg border divide-y ${
+                    isLight ? 'bg-white border-slate-200 divide-slate-100' : 'bg-slate-950 border-slate-800 divide-slate-800'
+                  }`}>
+                    {personnelList
+                      .filter((p) => {
+                        const q = retNaSoldierSearch.toLowerCase().trim();
+                        return (
+                          (p.snkNo || '').toLowerCase().includes(q) ||
+                          (p.name || '').toLowerCase().includes(q) ||
+                          (p.battery || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 12)
+                      .map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            handlePickPersonnelForRetNa(p);
+                            setRetNaSoldierSearch('');
+                          }}
+                          className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 cursor-pointer ${
+                            isLight ? 'hover:bg-amber-50 text-slate-800' : 'hover:bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          <span className="truncate">
+                            <span className="font-mono font-bold text-amber-500">{p.snkNo}</span> — {p.rk} {p.name}
+                          </span>
+                          <span className="text-[10px] font-mono opacity-75 shrink-0">{p.battery}</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    পদবী (বাংলায়) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={retNaFormRankTradeBn}
+                    onChange={(e) => setRetNaFormRankTradeBn(e.target.value)}
+                    placeholder="যেমন: সৈনিক (ডিএমটি)"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    ব্যাটারী *
+                  </label>
+                  <select
+                    value={retNaFormBattery}
+                    onChange={(e) => setRetNaFormBattery(e.target.value as RetBatteryKey)}
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  >
+                    {RET_BATTERY_ORDER.map((b) => (
+                      <option key={b} value={b}>
+                        {getRetBanglaBattery(b)} ({b})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  নাম (বাংলায়) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={retNaFormNameBn}
+                  onChange={(e) => setRetNaFormNameBn(e.target.value)}
+                  placeholder="যেমন: মোঃ তুষার"
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                  }`}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    অবস্থান *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={retNaFormLocationBn}
+                    onChange={(e) => setRetNaFormLocationBn(e.target.value)}
+                    placeholder="হাজির / এফআইইউ / সিলিভ..."
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    মন্তব্য
+                  </label>
+                  <input
+                    type="text"
+                    value={retNaFormRemarksBn}
+                    onChange={(e) => setRetNaFormRemarksBn(e.target.value)}
+                    placeholder="যেমন: ক্যাটাগরী-সি"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={retNaFormIsBold}
+                  onChange={(e) => setRetNaFormIsBold(e.target.checked)}
+                />
+                <span className={isLight ? 'text-slate-700' : 'text-slate-300'}>
+                  প্রিন্ট শিটে সারিটি গাঢ় (Bold) দেখান
+                </span>
+              </label>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsRetNaModalOpen(false)}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-semibold cursor-pointer shadow-sm"
+                >
+                  {isSaving ? 'সংরক্ষণ হচ্ছে...' : 'তালিকায় যুক্ত করুন'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== ADD IPFT FAILED ENTRY MODAL ==================== */}
+      {isIpftFailedModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className={`border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden ${
+            isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+          }`}>
+            <div className={`px-5 py-3.5 border-b flex items-center justify-between ${
+              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+            }`}>
+              <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                আইপিএফটি ফেল তালিকায় সদস্য যুক্ত করুন
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsIpftFailedModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewIpftFail} className="p-4 space-y-3 text-xs">
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  সার্ভিস ডাটাবেজ থেকে খুঁজুন (ঐচ্ছিক)
+                </label>
+                <input
+                  type="text"
+                  placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
+                  value={ipftFailSearch}
+                  onChange={(e) => setIpftFailSearch(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-lg border focus:outline-none focus:border-rose-500 ${
+                    isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                      : 'bg-slate-950 border-slate-800 text-white placeholder-slate-500'
+                  }`}
+                />
+                {ipftFailSearch.trim().length > 0 && (
+                  <div className={`mt-1.5 max-h-36 overflow-y-auto rounded-lg border divide-y ${
+                    isLight ? 'bg-white border-slate-200 divide-slate-100' : 'bg-slate-950 border-slate-800 divide-slate-800'
+                  }`}>
+                    {personnelList
+                      .filter((p) => {
+                        const q = ipftFailSearch.toLowerCase().trim();
+                        return (
+                          (p.snkNo || '').toLowerCase().includes(q) ||
+                          (p.name || '').toLowerCase().includes(q) ||
+                          (p.battery || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 12)
+                      .map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            handlePickPersonnelForIpftFail(p);
+                            setIpftFailSearch('');
+                          }}
+                          className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 cursor-pointer ${
+                            isLight ? 'hover:bg-rose-50 text-slate-800' : 'hover:bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          <span className="truncate">
+                            <span className="font-mono font-bold text-rose-500">{p.snkNo}</span> — {p.rk} {p.name}
+                          </span>
+                          <span className="text-[10px] font-mono opacity-75 shrink-0">{p.battery}</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    পদবী (বাংলায়) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ipftFailFormRankTradeBn}
+                    onChange={(e) => setIpftFailFormRankTradeBn(e.target.value)}
+                    placeholder="যেমন: সৈনিক (গানার)"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-rose-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    ব্যাটারী *
+                  </label>
+                  <select
+                    value={ipftFailFormBattery}
+                    onChange={(e) => setIpftFailFormBattery(e.target.value as IpftBatteryKey)}
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-rose-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  >
+                    {IPFT_BATTERY_ORDER.map((b) => (
+                      <option key={b} value={b}>
+                        {getIpftBanglaBattery(b)} ({b})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    নাম (বাংলায়) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ipftFailFormNameBn}
+                    onChange={(e) => setIpftFailFormNameBn(e.target.value)}
+                    placeholder="যেমন: মোঃ ইমন"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-rose-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    অংশগ্রহণ করেছে
+                  </label>
+                  <input
+                    type="text"
+                    value={ipftFailFormAttemptsBn}
+                    onChange={(e) => setIpftFailFormAttemptsBn(e.target.value)}
+                    placeholder="৩ বার"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-rose-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    ফেল এর বিষয় সমূহ
+                  </label>
+                  <input
+                    type="text"
+                    value={ipftFailFormSubjectsBn}
+                    onChange={(e) => setIpftFailFormSubjectsBn(e.target.value)}
+                    placeholder="যেমন: ১ কিঃ মিঃ দৌড়"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-rose-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    শারীরিক সমস্যার কারন
+                  </label>
+                  <input
+                    type="text"
+                    value={ipftFailFormMedicalBn}
+                    onChange={(e) => setIpftFailFormMedicalBn(e.target.value)}
+                    placeholder="যেমন: হাঁটু ব্যথা"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-rose-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  মন্তব্য
+                </label>
+                <input
+                  type="text"
+                  value={ipftFailFormRemarksBn}
+                  onChange={(e) => setIpftFailFormRemarksBn(e.target.value)}
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-rose-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                  }`}
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsIpftFailedModalOpen(false)}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-semibold cursor-pointer shadow-sm"
+                >
+                  {isSaving ? 'সংরক্ষণ হচ্ছে...' : 'তালিকায় যুক্ত করুন'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== ADD IPFT NOT ATTENDED MODAL ==================== */}
+      {isIpftNaModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className={`border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden ${
+            isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+          }`}>
+            <div className={`px-5 py-3.5 border-b flex items-center justify-between ${
+              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+            }`}>
+              <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                আইপিএফটি অনুপস্থিত তালিকায় সদস্য যুক্ত করুন
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsIpftNaModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewIpftNa} className="p-4 space-y-3 text-xs">
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  সার্ভিস ডাটাবেজ থেকে খুঁজুন (ঐচ্ছিক)
+                </label>
+                <input
+                  type="text"
+                  placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
+                  value={ipftNaSoldierSearch}
+                  onChange={(e) => setIpftNaSoldierSearch(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-lg border focus:outline-none focus:border-amber-500 ${
+                    isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                      : 'bg-slate-950 border-slate-800 text-white placeholder-slate-500'
+                  }`}
+                />
+                {ipftNaSoldierSearch.trim().length > 0 && (
+                  <div className={`mt-1.5 max-h-36 overflow-y-auto rounded-lg border divide-y ${
+                    isLight ? 'bg-white border-slate-200 divide-slate-100' : 'bg-slate-950 border-slate-800 divide-slate-800'
+                  }`}>
+                    {personnelList
+                      .filter((p) => {
+                        const q = ipftNaSoldierSearch.toLowerCase().trim();
+                        return (
+                          (p.snkNo || '').toLowerCase().includes(q) ||
+                          (p.name || '').toLowerCase().includes(q) ||
+                          (p.battery || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 12)
+                      .map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            handlePickPersonnelForIpftNa(p);
+                            setIpftNaSoldierSearch('');
+                          }}
+                          className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 cursor-pointer ${
+                            isLight ? 'hover:bg-amber-50 text-slate-800' : 'hover:bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          <span className="truncate">
+                            <span className="font-mono font-bold text-amber-500">{p.snkNo}</span> — {p.rk} {p.name}
+                          </span>
+                          <span className="text-[10px] font-mono opacity-75 shrink-0">{p.battery}</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    পদবী (বাংলায়) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ipftNaFormRankTradeBn}
+                    onChange={(e) => setIpftNaFormRankTradeBn(e.target.value)}
+                    placeholder="যেমন: ল্যাঃ কর্পোঃ (ওসিইউ)"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    ব্যাটারী *
+                  </label>
+                  <select
+                    value={ipftNaFormBattery}
+                    onChange={(e) => setIpftNaFormBattery(e.target.value as IpftBatteryKey)}
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  >
+                    {IPFT_BATTERY_ORDER.map((b) => (
+                      <option key={b} value={b}>
+                        {getIpftBanglaBattery(b)} ({b})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    নাম (বাংলায়) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ipftNaFormNameBn}
+                    onChange={(e) => setIpftNaFormNameBn(e.target.value)}
+                    placeholder="যেমন: মোঃ জাহিদ হাসান"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    মন্তব্য *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ipftNaFormRemarksBn}
+                    onChange={(e) => setIpftNaFormRemarksBn(e.target.value)}
+                    placeholder="হাজির / সিএমএইচ / প্রি-কোর্স..."
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsIpftNaModalOpen(false)}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-semibold cursor-pointer shadow-sm"
+                >
+                  {isSaving ? 'সংরক্ষণ হচ্ছে...' : 'তালিকায় যুক্ত করুন'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== OFFICIAL RET STATE PRINT SHEET ==================== */}
+      <RetStatePrintSheet
+        isOpen={isRetPrintOpen}
+        onClose={() => setIsRetPrintOpen(false)}
+        state={
+          isEditingRetMatrix
+            ? { ...activeRetState, date: draftRetDate, rows: draftRetRows }
+            : activeRetState
+        }
+      />
+
+      {/* ==================== OFFICIAL IPFT STATE PRINT SHEET ==================== */}
+      <IpftStatePrintSheet
+        isOpen={isIpftPrintOpen}
+        onClose={() => setIsIpftPrintOpen(false)}
+        state={
+          isEditingIpftMatrix
+            ? { ...activeIpftState, date: draftIpftDate, rows: draftIpftRows }
+            : activeIpftState
+        }
+      />
     </div>
   );
 };

@@ -3,6 +3,8 @@ import { supabase as directSupabaseClient } from '../supabaseClient.js';
 import { Personnel, UserAccount, DateWiseParadeRecord, ALL_BATTERIES, normalizeBattery, ServiceActivityRecord, ServiceActivityType, FamilyManRecord, LeaveManagementRecord } from '../types/index.ts';
 import { CourseDefinition, CourseQualificationRecord } from '../data/courseQualificationData.ts';
 import { TrgModuleType, TrgModuleDef, TrgRecord, IpftBoardDef, inferIpftBiannual, parseTrgMetaFromRemarks, serializeTrgMetaToRemarks } from '../data/trgStateData.ts';
+import { RetYearStateSnapshot } from '../data/retStateSeedData.ts';
+import { IpftBiannualStateSnapshot } from '../data/ipftStateSeedData.ts';
 
 // Read Vite client-side environment variables or fallback to direct client credentials
 const DEFAULT_SUPABASE_URL = "https://pulzsiyjvnshychyxuix.supabase.co";
@@ -2162,6 +2164,60 @@ export const saveLeaveManagementToSupabase = async (
 ): Promise<{ success: boolean; error?: string }> => {
   return saveSystemStateToSupabase('leave_management', {
     records,
+    updatedAt: new Date().toISOString(),
+  });
+};
+
+// ============================================================================
+// RET STATE (Battery-wise RET Summary & Non-Attended List) - Supabase Persisted
+// ============================================================================
+
+export const fetchRetStateFromSupabase = async (): Promise<{
+  success: boolean;
+  statesByYear: Record<string, RetYearStateSnapshot>;
+  error?: string;
+}> => {
+  const res = await fetchSystemStateFromSupabase('ret_state');
+  if (!res.success) {
+    return { success: false, statesByYear: {}, error: res.error };
+  }
+  const raw = res.data?.statesByYear;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return { success: true, statesByYear: raw as Record<string, RetYearStateSnapshot> };
+  }
+  return { success: true, statesByYear: {} };
+};
+
+export const saveRetStateToSupabase = async (
+  statesByYear: Record<string, RetYearStateSnapshot>
+): Promise<{ success: boolean; error?: string }> => {
+  return saveSystemStateToSupabase('ret_state', {
+    statesByYear,
+    updatedAt: new Date().toISOString(),
+  });
+};
+
+export const fetchIpftStateFromSupabase = async (): Promise<{
+  success: boolean;
+  statesByKey: Record<string, IpftBiannualStateSnapshot>;
+  error?: string;
+}> => {
+  const res = await fetchSystemStateFromSupabase('ipft_state');
+  if (!res.success) {
+    return { success: false, statesByKey: {}, error: res.error };
+  }
+  const raw = res.data?.statesByKey;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return { success: true, statesByKey: raw as Record<string, IpftBiannualStateSnapshot> };
+  }
+  return { success: true, statesByKey: {} };
+};
+
+export const saveIpftStateToSupabase = async (
+  statesByKey: Record<string, IpftBiannualStateSnapshot>
+): Promise<{ success: boolean; error?: string }> => {
+  return saveSystemStateToSupabase('ipft_state', {
+    statesByKey,
     updatedAt: new Date().toISOString(),
   });
 };

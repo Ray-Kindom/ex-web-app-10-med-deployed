@@ -8,7 +8,11 @@ import {
   inferRankCategory,
   toBanglaDigits,
 } from '../../data/familyManSeedData';
-import { Printer, X, CheckSquare, Square } from 'lucide-react';
+import { Download, FileSpreadsheet, Printer, X, CheckSquare, Square } from 'lucide-react';
+import {
+  downloadFamilyManExcel,
+  downloadFamilyManPdf,
+} from '../../utils/officialBanglaExport';
 
 interface FamilyManPrintSheetProps {
   isOpen: boolean;
@@ -33,6 +37,7 @@ export const FamilyManPrintSheet: React.FC<FamilyManPrintSheetProps> = ({
 }) => {
   const [printScope, setPrintScope] = useState<PrintScope>(defaultTab);
   const [includeRemainingCol, setIncludeRemainingCol] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const wasOpenRef = React.useRef(false);
   useEffect(() => {
@@ -65,12 +70,10 @@ export const FamilyManPrintSheet: React.FC<FamilyManPrintSheetProps> = ({
 
   const handlePrint = () => {
     document.body.classList.add('printing-family-man');
+    window.print();
     setTimeout(() => {
-      window.print();
-      setTimeout(() => {
-        document.body.classList.remove('printing-family-man');
-      }, 600);
-    }, 60);
+      document.body.classList.remove('printing-family-man');
+    }, 800);
   };
 
   if (!isOpen) return null;
@@ -316,14 +319,58 @@ export const FamilyManPrintSheet: React.FC<FamilyManPrintSheetProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            disabled={isDownloadingPdf}
+            onClick={async () => {
+              if (isDownloadingPdf) return;
+              setIsDownloadingPdf(true);
+              try {
+                await downloadFamilyManPdf({
+                  outLivingRecords,
+                  inLivingRecords,
+                  printScope,
+                  includeRemainingCol,
+                });
+              } catch (err) {
+                console.error('Family Man PDF generation error:', err);
+              } finally {
+                setIsDownloadingPdf(false);
+              }
+            }}
+            className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isDownloadingPdf ? 'তৈরি হচ্ছে...' : 'PDF ডাউনলোড'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                downloadFamilyManExcel({
+                  outLivingRecords,
+                  inLivingRecords,
+                  printScope,
+                  includeRemainingCol,
+                });
+              } catch (err) {
+                console.error('Family Man Excel generation error:', err);
+              }
+            }}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Excel</span>
+          </button>
           <button
             type="button"
             onClick={handlePrint}
-            className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow cursor-pointer"
+            title="প্রিন্টার প্রিভিউ খুলুন"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>প্রিন্ট / PDF সংরক্ষণ</span>
+            <span>প্রিন্ট</span>
           </button>
           <button
             type="button"

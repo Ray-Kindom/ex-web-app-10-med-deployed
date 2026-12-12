@@ -341,7 +341,9 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
           (p.trade || '').toLowerCase().includes(q) ||
           (p.outOfUnitLocation && p.outOfUnitLocation.toLowerCase().includes(q)) ||
           (p.statusDetails && p.statusDetails.toLowerCase().includes(q)) ||
-          (p.outOfUnitAuthority && p.outOfUnitAuthority.toLowerCase().includes(q))
+          (p.outOfUnitAuthority && p.outOfUnitAuthority.toLowerCase().includes(q)) ||
+          (p.outOfUnitRemarks && p.outOfUnitRemarks.toLowerCase().includes(q)) ||
+          (p.remarks && p.remarks.toLowerCase().includes(q))
         );
       }
 

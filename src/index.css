@@ -101,4 +101,46 @@ table td,
     width: 100% !important;
     height: auto !important;
   }
+
+  body.printing-ret-state {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.printing-ret-state > *:not(#ret-state-print-portal) {
+    display: none !important;
+  }
+
+  body.printing-ret-state #ret-state-print-portal {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  body.printing-ipft-state {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.printing-ipft-state > *:not(#ipft-state-print-portal) {
+    display: none !important;
+  }
+
+  body.printing-ipft-state #ipft-state-print-portal {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+  }
 }

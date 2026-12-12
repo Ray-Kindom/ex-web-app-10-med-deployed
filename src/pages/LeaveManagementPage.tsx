@@ -36,7 +36,14 @@ import {
   FileCheck2,
   Eye,
   Check,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { toBanglaDigits } from '../data/familyManSeedData';
+import {
+  downloadLeaveStateExcel,
+  downloadLeaveStatePdf,
+} from '../utils/officialBanglaExport';
 
 interface LeaveManagementPageProps {
   onViewDossier?: (person: Personnel) => void;
@@ -94,6 +101,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
   const [records, setRecords] = useState<LeaveManagementRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   // Workspace tabs & filters
   const [workspaceTab, setWorkspaceTab] = useState<ActiveWorkspaceTab>('active');
@@ -123,6 +131,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
   const [inlineEndDate, setInlineEndDate] = useState('');
   const [inlineAddress, setInlineAddress] = useState('');
   const [inlineAuthority, setInlineAuthority] = useState('');
+  const [inlineRemarks, setInlineRemarks] = useState('');
 
   const loadFromSupabase = useCallback(async () => {
     setIsLoading(true);
@@ -434,7 +443,8 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
           r.name.toLowerCase().includes(q) ||
           r.snkNo.toLowerCase().includes(q) ||
           r.leaveType.toLowerCase().includes(q) ||
-          (r.addressOrDestination || '').toLowerCase().includes(q)
+          (r.addressOrDestination || '').toLowerCase().includes(q) ||
+          (r.remarks || '').toLowerCase().includes(q)
       );
     }
     return list;
@@ -454,7 +464,8 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
           r.snkNo.toLowerCase().includes(q) ||
           r.leaveType.toLowerCase().includes(q) ||
           (r.addressOrDestination || '').toLowerCase().includes(q) ||
-          (r.authority || '').toLowerCase().includes(q)
+          (r.authority || '').toLowerCase().includes(q) ||
+          (r.remarks || '').toLowerCase().includes(q)
       );
     }
     return list;
@@ -537,6 +548,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
     setInlineEndDate(rec.endDate || '');
     setInlineAddress(rec.addressOrDestination || '');
     setInlineAuthority(rec.authority || '');
+    setInlineRemarks(rec.remarks || '');
   };
 
   const cancelInlineEdit = () => {
@@ -571,6 +583,8 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
         ? 'Casual Leave (নৈমিত্তিক ছুটি)'
         : 'Privilege Leave (বাৎসরিক ছুটি)';
 
+    const updatedRemarks = inlineRemarks.trim() || undefined;
+
     const updatedRec: LeaveManagementRecord = {
       ...rec,
       leaveType: inlineLeaveType,
@@ -580,6 +594,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
       durationDays,
       addressOrDestination: inlineAddress.trim() || undefined,
       authority: inlineAuthority.trim() || undefined,
+      remarks: updatedRemarks,
       year,
     };
 
@@ -596,7 +611,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
           startDate: inlineStartDate,
           endDate: inlineEndDate || undefined,
           authority: inlineAuthority.trim() || undefined,
-          remarks: rec.remarks,
+          remarks: updatedRemarks,
         });
       } else if (rec.activityId) {
         updatePersonnelActivity(person.id, rec.activityId, {
@@ -607,7 +622,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
           durationDays,
           location: inlineAddress.trim() || undefined,
           authority: inlineAuthority.trim() || undefined,
-          remarks: rec.remarks,
+          remarks: updatedRemarks,
           status: inlineStatus === 'Active' ? 'Active' : 'Completed',
         });
       }
@@ -895,6 +910,62 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
               title="রিফ্রেশ"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading || isSaving ? 'animate-spin' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              disabled={isDownloadingPdf}
+              onClick={async () => {
+                if (isDownloadingPdf) return;
+                setIsDownloadingPdf(true);
+                try {
+                  const todayDdMmYy = toBanglaDigits(
+                    `${String(new Date().getDate()).padStart(2, '0')}-${String(
+                      new Date().getMonth() + 1
+                    ).padStart(2, '0')}-${new Date().getFullYear()}`
+                  );
+                  await downloadLeaveStatePdf({
+                    title: `${todayDdMmYy} তারিখে ছুটিতে / নাইট পাসে থাকা পার্টির নামীয় তালিকা`,
+                    records: activeRecords,
+                    personnelMap,
+                  });
+                  showNotification('ছুটির তালিকা PDF ডাউনলোড সম্পন্ন হয়েছে।');
+                } catch (err) {
+                  console.error('Leave State PDF error:', err);
+                  showNotification('PDF তৈরি করতে সমস্যা হয়েছে।');
+                } finally {
+                  setIsDownloadingPdf(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isDownloadingPdf ? 'তৈরি হচ্ছে...' : 'PDF ডাউনলোড'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  const todayDdMmYy = toBanglaDigits(
+                    `${String(new Date().getDate()).padStart(2, '0')}-${String(
+                      new Date().getMonth() + 1
+                    ).padStart(2, '0')}-${new Date().getFullYear()}`
+                  );
+                  downloadLeaveStateExcel({
+                    title: `${todayDdMmYy} তারিখে ছুটিতে / নাইট পাসে থাকা পার্টির নামীয় তালিকা`,
+                    records: activeRecords,
+                    personnelMap,
+                  });
+                  showNotification('ছুটির তালিকা Excel ডাউনলোড সম্পন্ন হয়েছে।');
+                } catch (err) {
+                  console.error('Leave State Excel error:', err);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Excel</span>
             </button>
 
             <button
@@ -1340,6 +1411,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                     <th className="py-2.5 px-3">ধরন</th>
                     <th className="py-2.5 px-3">সময়কাল ও দিন</th>
                     <th className="py-2.5 px-3">ঠিকানা / গন্তব্য</th>
+                    <th className="py-2.5 px-3">মন্তব্য</th>
                     <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                   </tr>
                 </thead>
@@ -1431,6 +1503,21 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                                 if (e.key === 'Escape') cancelInlineEdit();
                               }}
                               placeholder="ঠিকানা / গন্তব্য"
+                              className={`w-full min-w-[120px] border border-amber-500 rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-amber-400 ${
+                                isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                              }`}
+                            />
+                          </td>
+                          <td className="py-1.5 px-2">
+                            <input
+                              type="text"
+                              value={inlineRemarks}
+                              onChange={(e) => setInlineRemarks(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') saveInlineEdit(rec);
+                                if (e.key === 'Escape') cancelInlineEdit();
+                              }}
+                              placeholder="মন্তব্য"
                               className={`w-full min-w-[140px] border border-amber-500 rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-amber-400 ${
                                 isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
                               }`}
@@ -1490,6 +1577,11 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                         </td>
                         <td className="py-2.5 px-3 max-w-xs truncate">
                           {rec.addressOrDestination || '-'}
+                        </td>
+                        <td className="py-2.5 px-3 max-w-xs">
+                          <span className={rec.remarks ? (isLight ? 'text-slate-800 font-medium' : 'text-amber-300 font-medium') : 'text-slate-500'}>
+                            {rec.remarks || '-'}
+                          </span>
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
@@ -1738,6 +1830,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                       <th className="py-2.5 px-3">ধরন</th>
                       <th className="py-2.5 px-3">তারিখ ও দিন</th>
                       <th className="py-2.5 px-3">ঠিকানা ও আদেশ</th>
+                      <th className="py-2.5 px-3">মন্তব্য</th>
                       <th className="py-2.5 px-3">অবস্থা</th>
                       <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                     </tr>
@@ -1850,6 +1943,21 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                                 />
                               </div>
                             </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="text"
+                                value={inlineRemarks}
+                                onChange={(e) => setInlineRemarks(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') saveInlineEdit(rec);
+                                  if (e.key === 'Escape') cancelInlineEdit();
+                                }}
+                                placeholder="মন্তব্য"
+                                className={`w-full min-w-[130px] border border-amber-500 rounded px-1.5 py-1 text-[11px] focus:outline-none ${
+                                  isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                }`}
+                              />
+                            </td>
                             <td className="py-1.5 px-2 whitespace-nowrap">
                               <select
                                 value={inlineStatus}
@@ -1917,6 +2025,11 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                           </td>
                           <td className="py-2 px-3 max-w-xs truncate">
                             {rec.addressOrDestination || '-'} {rec.authority ? `• [${rec.authority}]` : ''}
+                          </td>
+                          <td className="py-2 px-3 max-w-xs">
+                            <span className={rec.remarks ? (isLight ? 'text-slate-800 font-medium' : 'text-amber-300 font-medium') : 'text-slate-500'}>
+                              {rec.remarks || '-'}
+                            </span>
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <span
