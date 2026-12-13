@@ -5,6 +5,7 @@ import { StatCard } from '../components/common/StatCard';
 import { PersonnelTable } from '../components/personnel/PersonnelTable';
 import { ParadeActionControls } from '../components/parade/ParadeActionControls';
 import { RankBadge } from '../components/common/RankBadge';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import { sortBySeniority } from '../utils/seniorityUtils';
 import { parseMilitaryCourseInfo } from '../utils/courseUtils';
 import {
@@ -46,6 +47,7 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
     isGuest,
     setOutOfUnitModalOpen,
     setActiveOutOfUnitCategory,
+    updatePersonnel,
     theme,
   } = useApp();
   const isLight = theme === 'light';
@@ -503,6 +505,7 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
                       <th className="py-2.5 px-3 text-center">মেয়াদ (সপ্তাহ)</th>
                       <th className="py-2.5 px-3">শুরুর তারিখ (Start Date)</th>
                       <th className="py-2.5 px-3">শেষের তারিখ (End Date)</th>
+                      <th className="py-2.5 px-3 min-w-[150px]">মন্তব্য (Remarks)</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'}`}>
@@ -576,6 +579,23 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
                               <span>{courseDetails.endDate}</span>
                             </div>
                           </td>
+
+                          {/* 8. Remarks */}
+                          <td className="py-2 px-3">
+                            <InlineRemarksCell
+                              value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                              isLight={isLight}
+                              readOnly={isGuest}
+                              onSave={(val) => {
+                                updatePersonnel(p.id, {
+                                  remarks: val || undefined,
+                                  rmk: val || undefined,
+                                  ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                                });
+                                showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                              }}
+                            />
+                          </td>
                         </tr>
                       );
                     })}
@@ -645,21 +665,37 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0 ml-2">
-                    <span className={`text-[10px] font-mono px-2 py-0.5 rounded border font-semibold ${
-                      p.status === 'P/Lve' || p.outOfUnitCategory === 'P/Lve'
-                        ? isLight ? 'bg-purple-100 text-purple-900 border-purple-300' : 'bg-purple-500/20 text-purple-300 border-purple-500/40'
-                        : p.status === 'C/Lve' || p.outOfUnitCategory === 'C/Lve'
-                        ? isLight ? 'bg-cyan-100 text-cyan-900 border-cyan-300' : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-                        : isLight ? 'bg-slate-100 text-slate-800 border-slate-300' : 'bg-slate-800 text-slate-300 border-slate-700'
-                    }`}>
-                      {p.status}
-                    </span>
-                    {(p.endDate || p.outOfUnitEndDate || p.leaveTo) && (
-                      <div className={`text-[9px] font-mono mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                        যোগদান: {p.endDate || p.outOfUnitEndDate || p.leaveTo}
-                      </div>
-                    )}
+                  <div className="flex items-center gap-3 shrink-0 ml-2">
+                    <InlineRemarksCell
+                      value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                      isLight={isLight}
+                      readOnly={isGuest}
+                      minWidthClass="w-36 sm:w-44"
+                      onSave={(val) => {
+                        updatePersonnel(p.id, {
+                          remarks: val || undefined,
+                          rmk: val || undefined,
+                          ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                        });
+                        showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                      }}
+                    />
+                    <div className="text-right">
+                      <span className={`text-[10px] font-mono px-2 py-0.5 rounded border font-semibold ${
+                        p.status === 'P/Lve' || p.outOfUnitCategory === 'P/Lve'
+                          ? isLight ? 'bg-purple-100 text-purple-900 border-purple-300' : 'bg-purple-500/20 text-purple-300 border-purple-500/40'
+                          : p.status === 'C/Lve' || p.outOfUnitCategory === 'C/Lve'
+                          ? isLight ? 'bg-cyan-100 text-cyan-900 border-cyan-300' : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                          : isLight ? 'bg-slate-100 text-slate-800 border-slate-300' : 'bg-slate-800 text-slate-300 border-slate-700'
+                      }`}>
+                        {p.status}
+                      </span>
+                      {(p.endDate || p.outOfUnitEndDate || p.leaveTo) && (
+                        <div className={`text-[9px] font-mono mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                          যোগদান: {p.endDate || p.outOfUnitEndDate || p.leaveTo}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))

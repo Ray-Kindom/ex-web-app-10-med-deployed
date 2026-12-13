@@ -102,11 +102,12 @@ export const exportNominalRollToPdf = (
     person.status || '',
     person.medicalCategory || 'AYE',
     person.bloodGroup || 'O+',
+    person.remarks || person.rmk || person.outOfUnitRemarks || '-',
   ]);
 
   autoTable(doc, {
     startY: 96,
-    head: [['SL', 'ARMY / SNK NO', 'RANK, TRADE & NAME', 'BATTERY', 'PARADE STATE', 'MED CAT', 'BLOOD']],
+    head: [['SL', 'ARMY / SNK NO', 'RANK, TRADE & NAME', 'BATTERY', 'PARADE STATE', 'MED CAT', 'BLOOD', 'REMARKS']],
     body: tableRows,
     theme: 'grid',
     styles: {
@@ -125,13 +126,14 @@ export const exportNominalRollToPdf = (
       halign: 'center',
     },
     columnStyles: {
-      0: { cellWidth: 26, halign: 'center' }, // SL
-      1: { cellWidth: 66, fontStyle: 'bold', halign: 'center' }, // Snk No
-      2: { cellWidth: 225, fontStyle: 'bold' }, // Rank, Trade & Name
-      3: { cellWidth: 52, halign: 'center' }, // Battery
-      4: { cellWidth: 80, halign: 'center' }, // Parade State
-      5: { cellWidth: 48, halign: 'center' }, // Med Cat
-      6: { cellWidth: 42, halign: 'center' }, // Blood
+      0: { cellWidth: 24, halign: 'center' }, // SL
+      1: { cellWidth: 58, fontStyle: 'bold', halign: 'center' }, // Snk No
+      2: { cellWidth: 178, fontStyle: 'bold' }, // Rank, Trade & Name
+      3: { cellWidth: 46, halign: 'center' }, // Battery
+      4: { cellWidth: 68, halign: 'center' }, // Parade State
+      5: { cellWidth: 42, halign: 'center' }, // Med Cat
+      6: { cellWidth: 38, halign: 'center' }, // Blood
+      7: { cellWidth: 85 }, // Remarks
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
@@ -234,6 +236,7 @@ export const exportNominalRollToWord = (
         <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-size: 11px; font-weight: 500;">${p.status || ''}</td>
         <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-size: 11px;">${p.medicalCategory || 'AYE'}</td>
         <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-size: 11px;">${p.bloodGroup || 'O+'}</td>
+        <td style="border: 1px solid #cbd5e1; padding: 6px; font-size: 11px;">${p.remarks || p.rmk || p.outOfUnitRemarks || '-'}</td>
       </tr>
     `
     )
@@ -333,12 +336,13 @@ export const exportNominalRollToWord = (
         <thead>
           <tr>
             <th style="width: 5%;">SL</th>
-            <th style="width: 14%;">ARMY / SNK NO</th>
-            <th style="width: 42%;">RANK, TRADE &amp; NAME</th>
-            <th style="width: 11%;">BATTERY</th>
-            <th style="width: 14%;">PARADE STATE</th>
-            <th style="width: 7%;">MED CAT</th>
-            <th style="width: 7%;">BLOOD</th>
+            <th style="width: 13%;">ARMY / SNK NO</th>
+            <th style="width: 34%;">RANK, TRADE &amp; NAME</th>
+            <th style="width: 9%;">BATTERY</th>
+            <th style="width: 13%;">PARADE STATE</th>
+            <th style="width: 6%;">MED CAT</th>
+            <th style="width: 6%;">BLOOD</th>
+            <th style="width: 14%;">REMARKS</th>
           </tr>
         </thead>
         <tbody>
@@ -401,6 +405,7 @@ export interface CoursePdfRecordItem {
   location: string;
   grade: string;
   authority?: string;
+  remarks?: string;
 }
 
 export interface CoursePdfOptions {
@@ -485,6 +490,7 @@ export const exportCourseRosterToPdf = (
     item.completionDate || '-',
     item.location || '-',
     item.grade || '-',
+    item.remarks || '-',
   ]);
 
   autoTable(doc, {
@@ -499,6 +505,7 @@ export const exportCourseRosterToPdf = (
         'DATE',
         'INSTITUTION / LOCATION',
         'RESULT / GRADE',
+        'REMARKS',
       ],
     ],
     body: tableRows,
@@ -519,14 +526,15 @@ export const exportCourseRosterToPdf = (
       halign: 'center',
     },
     columnStyles: {
-      0: { cellWidth: 24, halign: 'center' },
-      1: { cellWidth: 58, halign: 'center', fontStyle: 'bold' },
-      2: { cellWidth: 146, fontStyle: 'bold' },
-      3: { cellWidth: 36, halign: 'center' },
-      4: { cellWidth: 56, halign: 'center' },
-      5: { cellWidth: 52, halign: 'center' },
-      6: { cellWidth: 95 },
-      7: { cellWidth: 72, halign: 'center', fontStyle: 'bold' },
+      0: { cellWidth: 22, halign: 'center' },
+      1: { cellWidth: 54, halign: 'center', fontStyle: 'bold' },
+      2: { cellWidth: 125, fontStyle: 'bold' },
+      3: { cellWidth: 34, halign: 'center' },
+      4: { cellWidth: 52, halign: 'center' },
+      5: { cellWidth: 48, halign: 'center' },
+      6: { cellWidth: 78 },
+      7: { cellWidth: 60, halign: 'center', fontStyle: 'bold' },
+      8: { cellWidth: 66 },
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],

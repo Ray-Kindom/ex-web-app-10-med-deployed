@@ -11,6 +11,7 @@ import {
 } from '../../types';
 import { sortBySeniority } from '../../utils/seniorityUtils';
 import { RankBadge } from '../common/RankBadge';
+import { InlineRemarksCell } from '../common/InlineRemarksCell';
 import {
   X,
   Plus,
@@ -58,6 +59,8 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
     cancelOutOfUnit,
     activeOutOfUnitCategory,
     setActiveOutOfUnitCategory,
+    updatePersonnel,
+    showNotification,
     ranksList,
     isGuest,
     theme,
@@ -824,14 +827,15 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                   <th className="py-3 px-3">Bty</th>
                   <th className="py-3 px-3">Destination / Details</th>
                   <th className="py-3 px-3">Dates (From - To)</th>
-                  <th className="py-3 px-3">Authority / Remarks</th>
+                  <th className="py-3 px-3">Authority</th>
+                  <th className="py-3 px-3 min-w-[160px]">Remarks (মন্তব্য)</th>
                   <th className="py-3 px-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-slate-800/60'}`}>
                 {outOfUnitSoldiers.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
+                    <td colSpan={9} className="py-8 text-center text-slate-400">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <ArrowRightLeft className="w-8 h-8 text-slate-400 stroke-[1.5]" />
                         <p className="text-sm font-medium">
@@ -973,39 +977,41 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                             </div>
                           </td>
 
-                          {/* 8. Authority / Remarks */}
+                          {/* 8. Authority */}
                           <td className="py-1 px-2">
-                            <div className="flex flex-col gap-1">
-                              <input
-                                type="text"
-                                placeholder="Authority"
-                                value={inlineAuthority}
-                                onChange={(e) => setInlineAuthority(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') saveInlineEdit(person);
-                                  if (e.key === 'Escape') cancelInlineEdit();
-                                }}
-                                className={`w-full border rounded px-1.5 py-0.5 text-[11px] focus:outline-none ${
-                                  isLight ? 'bg-white border-amber-400 text-slate-900' : 'bg-slate-900 border-amber-500 text-white'
-                                }`}
-                              />
-                              <input
-                                type="text"
-                                placeholder="Remarks"
-                                value={inlineRemarks}
-                                onChange={(e) => setInlineRemarks(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') saveInlineEdit(person);
-                                  if (e.key === 'Escape') cancelInlineEdit();
-                                }}
-                                className={`w-full border rounded px-1.5 py-0.5 text-[11px] focus:outline-none ${
-                                  isLight ? 'bg-white border-slate-300 text-slate-800' : 'bg-slate-900 border-slate-700 text-slate-300'
-                                }`}
-                              />
-                            </div>
+                            <input
+                              type="text"
+                              placeholder="Authority"
+                              value={inlineAuthority}
+                              onChange={(e) => setInlineAuthority(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') saveInlineEdit(person);
+                                if (e.key === 'Escape') cancelInlineEdit();
+                              }}
+                              className={`w-full border rounded px-1.5 py-1 text-[11px] focus:outline-none ${
+                                isLight ? 'bg-white border-amber-400 text-slate-900' : 'bg-slate-900 border-amber-500 text-white'
+                              }`}
+                            />
                           </td>
 
-                          {/* 9. Actions */}
+                          {/* 9. Remarks */}
+                          <td className="py-1 px-2">
+                            <input
+                              type="text"
+                              placeholder="মন্তব্য / Remarks"
+                              value={inlineRemarks}
+                              onChange={(e) => setInlineRemarks(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') saveInlineEdit(person);
+                                if (e.key === 'Escape') cancelInlineEdit();
+                              }}
+                              className={`w-full min-w-[140px] border rounded px-1.5 py-1 text-[11px] focus:outline-none ${
+                                isLight ? 'bg-white border-amber-400 text-slate-900' : 'bg-slate-900 border-amber-500 text-white'
+                              }`}
+                            />
+                          </td>
+
+                          {/* 10. Actions */}
                           <td className="py-1 px-3 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
                               <button
@@ -1089,7 +1095,22 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                           {dateText}
                         </td>
                         <td className={`py-3 px-3 max-w-xs truncate text-[11px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                          {person.outOfUnitAuthority || person.outOfUnitRemarks || person.diagnosis || person.comdAuthority || '-'}
+                          {person.outOfUnitAuthority || person.comdAuthority || '—'}
+                        </td>
+                        <td className="py-2 px-3">
+                          <InlineRemarksCell
+                            value={person.outOfUnitRemarks || person.remarks || person.rmk || person.diagnosis || ''}
+                            isLight={isLight}
+                            readOnly={isGuest}
+                            onSave={(val) => {
+                              updatePersonnel(person.id, {
+                                outOfUnitRemarks: val || undefined,
+                                remarks: val || undefined,
+                                rmk: val || undefined,
+                              });
+                              showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                            }}
+                          />
                         </td>
                         <td className="py-3 px-3 text-right">
                           <div className="flex items-center justify-end gap-1.5">

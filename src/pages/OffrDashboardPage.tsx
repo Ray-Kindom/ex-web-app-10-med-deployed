@@ -5,6 +5,7 @@ import { ParadeStateSummaryGrid } from '../components/parade/ParadeStateSummaryG
 import { PersonnelTable } from '../components/personnel/PersonnelTable';
 import { Battery, Personnel } from '../types';
 import { RankBadge } from '../components/common/RankBadge';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import {
   Users,
   CheckCircle2,
@@ -48,6 +49,9 @@ export const OffrDashboardPage: React.FC<OffrDashboardPageProps> = ({
     setDailyParadeModalOpen,
     dutyRoster,
     paradeBatteryStatus,
+    updatePersonnel,
+    showNotification,
+    isGuest,
     theme,
   } = useApp();
   const isLight = theme === 'light';
@@ -418,6 +422,7 @@ export const OffrDashboardPage: React.FC<OffrDashboardPageProps> = ({
                     <th className="p-3">Appointment / Role</th>
                     <th className="p-3">Parade Status</th>
                     <th className="p-3">Details / Location</th>
+                    <th className="p-3 min-w-[160px]">Remarks (মন্তব্য)</th>
                   </tr>
                 </thead>
                 <tbody className={`divide-y font-sans ${
@@ -470,7 +475,21 @@ export const OffrDashboardPage: React.FC<OffrDashboardPageProps> = ({
                         </span>
                       </td>
                       <td className={`p-3 text-xs ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                        {offr.statusDetails || offr.rmk || 'In Unit'}
+                        {offr.statusDetails || 'In Unit'}
+                      </td>
+                      <td className="p-2.5">
+                        <InlineRemarksCell
+                          value={offr.remarks || offr.rmk || ''}
+                          isLight={isLight}
+                          readOnly={isGuest}
+                          onSave={(val) => {
+                            updatePersonnel(offr.id, {
+                              remarks: val || undefined,
+                              rmk: val || undefined,
+                            });
+                            showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                          }}
+                        />
                       </td>
                     </tr>
                   ))}

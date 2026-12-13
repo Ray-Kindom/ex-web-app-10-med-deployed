@@ -540,6 +540,7 @@ export interface IpftNominalExportItem {
   battery: IpftBatteryKey;
   locationOrDetail: string;
   categoryLabel: string;
+  remarks?: string;
 }
 
 export async function downloadIpftCategoryNominalPdf(params: {
@@ -606,8 +607,8 @@ export async function downloadIpftCategoryNominalPdf(params: {
   );
   y += 24;
 
-  const cols = [84, 178, 220, 418, 138, 280, 192]; // Sum = 1510
-  const headers = ['ক্র/নং', 'সেনা নং', 'পদবী ও ট্রেড', 'নাম', 'ব্যাটারী', 'অবস্থান / বিবরণ', 'ক্যাটাগরী'];
+  const cols = [74, 158, 194, 344, 122, 232, 166, 220]; // Sum = 1510
+  const headers = ['ক্র/নং', 'সেনা নং', 'পদবী ও ট্রেড', 'নাম', 'ব্যাটারী', 'অবস্থান / বিবরণ', 'ক্যাটাগরী', 'মন্তব্য'];
   const headerH = 44;
   const rowH = 38;
   ctx.lineWidth = 1.6;
@@ -658,8 +659,9 @@ export async function downloadIpftCategoryNominalPdf(params: {
         getIpftBanglaBattery(item.battery),
         item.locationOrDetail,
         item.categoryLabel,
+        item.remarks || '',
       ];
-      const aligns: CanvasTextAlign[] = ['center', 'center', 'left', 'left', 'center', 'center', 'center'];
+      const aligns: CanvasTextAlign[] = ['center', 'center', 'left', 'left', 'center', 'center', 'center', 'left'];
 
       let rx = MARGIN_X;
       cols.forEach((colW, cIdx) => {
@@ -694,7 +696,7 @@ export function downloadIpftCategoryNominalExcel(params: {
     [`${titleBanner} — ${title}`],
     [`ব্যাটারী: ${batteryLabel}`, `DATE: ${dateLabel}`, `মোট: ${items.length} জন`],
     [],
-    ['ক্র/নং', 'সেনা নং', 'পদবী', 'ট্রেড', 'নাম', 'ব্যাটারী', 'অবস্থান / বিবরণ', 'ক্যাটাগরী'],
+    ['ক্র/নং', 'সেনা নং', 'পদবী', 'ট্রেড', 'নাম', 'ব্যাটারী', 'অবস্থান / বিবরণ', 'ক্যাটাগরী', 'মন্তব্য'],
     ...items.map((item, idx) => [
       `${toBanglaDigits(idx + 1)}।`,
       item.snkNo,
@@ -704,6 +706,7 @@ export function downloadIpftCategoryNominalExcel(params: {
       getIpftBanglaBattery(item.battery),
       item.locationOrDetail,
       item.categoryLabel,
+      item.remarks || '',
     ]),
   ];
 

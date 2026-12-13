@@ -5,6 +5,7 @@ import {
   Trade,
   Battery,
   ParadeStatus,
+  OutOfUnitCategory,
   isOfficerRank,
   ALL_RANKS,
   ALL_TRADES,
@@ -17,12 +18,14 @@ interface AddPersonnelModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultBattery?: Battery;
+  defaultStatus?: ParadeStatus;
 }
 
 export const AddPersonnelModal: React.FC<AddPersonnelModalProps> = ({
   isOpen,
   onClose,
   defaultBattery,
+  defaultStatus,
 }) => {
   const {
     addPersonnel,
@@ -82,7 +85,7 @@ export const AddPersonnelModal: React.FC<AddPersonnelModalProps> = ({
     'Posted In from Other Unit' | 'Joined after Training' | 'Re-enlistment' | 'Direct Entry'
   >('Joined after Training');
   const [previousUnit, setPreviousUnit] = useState('');
-  const [status, setStatus] = useState<ParadeStatus>('In Unit');
+  const [status, setStatus] = useState<ParadeStatus>(defaultStatus || 'In Unit');
   const [statusDetails, setStatusDetails] = useState('');
   const [bloodGroup, setBloodGroup] = useState('O+');
   const [medicalCategory, setMedicalCategory] = useState<'AYE' | 'BEE' | 'CEE'>('AYE');
@@ -110,9 +113,14 @@ export const AddPersonnelModal: React.FC<AddPersonnelModalProps> = ({
       } else if (currentUser.assignedBattery) {
         setBattery(currentUser.assignedBattery as Battery);
       }
+      if (defaultStatus) {
+        setStatus(defaultStatus);
+      } else {
+        setStatus('In Unit');
+      }
     }
     wasOpenRef.current = isOpen;
-  }, [defaultBattery, currentUser.assignedBattery, isOpen]);
+  }, [defaultBattery, defaultStatus, currentUser.assignedBattery, isOpen]);
 
   if (!isOpen) return null;
 
@@ -122,6 +130,22 @@ export const AddPersonnelModal: React.FC<AddPersonnelModalProps> = ({
       alert('Please fill Soldier / BA No and Soldier Name');
       return;
     }
+
+    const OUT_OF_UNIT_STATUSES: OutOfUnitCategory[] = [
+      'ERE',
+      'Msn',
+      'Att',
+      'FDMN',
+      'CMH',
+      'Course',
+      'Comd',
+      'P/Lve',
+      'C/Lve',
+    ];
+    const matchedOutCat = OUT_OF_UNIT_STATUSES.includes(status as OutOfUnitCategory)
+      ? (status as OutOfUnitCategory)
+      : undefined;
+    const cleanDetails = statusDetails.trim();
 
     addPersonnel({
       snkNo: snkNo.trim(),
@@ -134,7 +158,12 @@ export const AddPersonnelModal: React.FC<AddPersonnelModalProps> = ({
       enlistmentSource,
       previousUnit: previousUnit.trim() || undefined,
       status,
-      statusDetails: statusDetails.trim() || undefined,
+      outOfUnitCategory: matchedOutCat,
+      outOfUnitLocation: matchedOutCat ? cleanDetails || undefined : undefined,
+      location: matchedOutCat ? cleanDetails || undefined : undefined,
+      courseName: status === 'Course' ? cleanDetails || undefined : undefined,
+      comdAssignment: status === 'Comd' ? cleanDetails || undefined : undefined,
+      statusDetails: cleanDetails || (matchedOutCat ? `${matchedOutCat}` : undefined),
       bloodGroup,
       medicalCategory,
       nokName: nokName.trim() || undefined,
@@ -220,13 +249,12 @@ export const AddPersonnelModal: React.FC<AddPersonnelModalProps> = ({
 
               <div>
                 <label className={`block font-semibold mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                  Batch / Course *
+                  Batch / Course (ঐচ্ছিক)
                 </label>
                 <div className="relative">
                   <Award className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                   <input
                     type="text"
-                    required
                     value={batch}
                     onChange={(e) => setBatch(e.target.value)}
                     placeholder="e.g. 88 Recruit Batch / 42 BMA"
@@ -468,6 +496,23 @@ export const AddPersonnelModal: React.FC<AddPersonnelModalProps> = ({
               </select>
             </div>
           </div>
+
+          {status !== 'In Unit' && (
+            <div>
+              <label className={`block font-semibold mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                Status Details / Location ({status})
+              </label>
+              <input
+                type="text"
+                value={statusDetails}
+                onChange={(e) => setStatusDetails(e.target.value)}
+                placeholder="যেমন: DGFI Dhaka / UN Mission / AC&S / 23 Bengal / বিবরণ লিখুন..."
+                className={`w-full rounded-lg px-3 py-2 focus:outline-none focus:border-rose-500 border ${
+                  isLight ? 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 shadow-sm' : 'bg-slate-900 border-slate-700 text-white'
+                }`}
+              />
+            </div>
+          )}
 
           {/* Buttons */}
           <div className={`pt-4 border-t flex items-center justify-between ${

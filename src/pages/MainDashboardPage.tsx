@@ -34,6 +34,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { RankBadge } from '../components/common/RankBadge';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import { sortBySeniority } from '../utils/seniorityUtils';
 import { parseMilitaryCourseInfo } from '../utils/courseUtils';
 
@@ -58,6 +59,9 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
     auditLogs,
     setOutOfUnitModalOpen,
     setActiveOutOfUnitCategory,
+    updatePersonnel,
+    showNotification,
+    isGuest,
     theme,
   } = useApp();
 
@@ -563,6 +567,7 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                     <th className="py-2.5 px-3 text-center">মেয়াদ (সপ্তাহ)</th>
                     <th className="py-2.5 px-3">শুরুর তারিখ (Start Date)</th>
                     <th className="py-2.5 px-3">শেষের তারিখ (End Date)</th>
+                    <th className="py-2.5 px-3 min-w-[150px]">মন্তব্য (Remarks)</th>
                   </tr>
                 </thead>
                 <tbody className={`divide-y ${isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'}`}>
@@ -646,6 +651,23 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                             <span>{courseDetails.endDate}</span>
                           </div>
                         </td>
+
+                        {/* 8. Remarks */}
+                        <td className="py-2 px-3">
+                          <InlineRemarksCell
+                            value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                            isLight={isLight}
+                            readOnly={isGuest}
+                            onSave={(val) => {
+                              updatePersonnel(p.id, {
+                                remarks: val || undefined,
+                                rmk: val || undefined,
+                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                              });
+                              showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                            }}
+                          />
+                        </td>
                       </tr>
                     );
                   })}
@@ -666,7 +688,8 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                     <th className="py-2.5 px-2">ব্যাটারি</th>
                     <th className="py-2.5 px-3">অবস্থান / বিবরণ</th>
                     <th className="py-2.5 px-3">তারিখ / মেয়াদ</th>
-                    <th className="py-2.5 px-3">কর্তৃপক্ষ / মন্তব্য</th>
+                    <th className="py-2.5 px-3">কর্তৃপক্ষ</th>
+                    <th className="py-2.5 px-3 min-w-[160px]">মন্তব্য (Remarks)</th>
                   </tr>
                 </thead>
                 <tbody className={`divide-y font-mono ${
@@ -743,8 +766,28 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                           )}
                         </td>
                         <td className={`py-2.5 px-3 font-sans max-w-xs truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                          {auth ? <span className={`mr-1.5 ${isLight ? 'text-amber-800 font-semibold' : 'text-amber-300'}`}>[{auth}]</span> : null}
-                          {rem || (p.statusDetails && p.statusDetails !== loc ? p.statusDetails : '-')}
+                          {auth ? (
+                            <span className={`${isLight ? 'text-amber-800 font-semibold' : 'text-amber-300'}`}>
+                              {auth}
+                            </span>
+                          ) : (
+                            <span className={isLight ? 'text-slate-400' : 'text-slate-600'}>—</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 font-sans">
+                          <InlineRemarksCell
+                            value={rem || (p.statusDetails && p.statusDetails !== loc ? p.statusDetails : '')}
+                            isLight={isLight}
+                            readOnly={isGuest}
+                            onSave={(val) => {
+                              updatePersonnel(p.id, {
+                                remarks: val || undefined,
+                                rmk: val || undefined,
+                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                              });
+                              showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                            }}
+                          />
                         </td>
                       </tr>
                     );

@@ -5,6 +5,7 @@ import { CourseDefinition, CourseQualificationRecord } from '../data/courseQuali
 import { TrgModuleType, TrgModuleDef, TrgRecord, IpftBoardDef, inferIpftBiannual, parseTrgMetaFromRemarks, serializeTrgMetaToRemarks } from '../data/trgStateData.ts';
 import { RetYearStateSnapshot } from '../data/retStateSeedData.ts';
 import { IpftBiannualStateSnapshot } from '../data/ipftStateSeedData.ts';
+import { SpdMarchYearStateSnapshot } from '../data/spdMarchStateSeedData.ts';
 
 // Read Vite client-side environment variables or fallback to direct client credentials
 const DEFAULT_SUPABASE_URL = "https://pulzsiyjvnshychyxuix.supabase.co";
@@ -2218,6 +2219,31 @@ export const saveIpftStateToSupabase = async (
 ): Promise<{ success: boolean; error?: string }> => {
   return saveSystemStateToSupabase('ipft_state', {
     statesByKey,
+    updatedAt: new Date().toISOString(),
+  });
+};
+
+export const fetchSpdMarchStateFromSupabase = async (): Promise<{
+  success: boolean;
+  statesByYear: Record<string, SpdMarchYearStateSnapshot>;
+  error?: string;
+}> => {
+  const res = await fetchSystemStateFromSupabase('spd_march_state');
+  if (!res.success) {
+    return { success: false, statesByYear: {}, error: res.error };
+  }
+  const raw = res.data?.statesByYear;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return { success: true, statesByYear: raw as Record<string, SpdMarchYearStateSnapshot> };
+  }
+  return { success: true, statesByYear: {} };
+};
+
+export const saveSpdMarchStateToSupabase = async (
+  statesByYear: Record<string, SpdMarchYearStateSnapshot>
+): Promise<{ success: boolean; error?: string }> => {
+  return saveSystemStateToSupabase('spd_march_state', {
+    statesByYear,
     updatedAt: new Date().toISOString(),
   });
 };

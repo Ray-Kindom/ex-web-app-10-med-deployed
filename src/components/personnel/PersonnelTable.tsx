@@ -18,6 +18,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { StatusBadge } from '../common/StatusBadge';
 import { RankBadge } from '../common/RankBadge';
+import { InlineRemarksCell } from '../common/InlineRemarksCell';
 import { exportNominalRollToPdf, exportNominalRollToWord } from '../../utils/nominalExport';
 import { comparePersonnelSeniority, sortBySeniority } from '../../utils/seniorityUtils';
 import { ChangeStatusModal } from './ChangeStatusModal';
@@ -155,6 +156,7 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
       return;
     }
 
+    const targetPerson = safePersonnel.find((p) => p.id === personId);
     updatePersonnel(personId, {
       snkNo: editSnkNo.trim(),
       rk: editRank.trim(),
@@ -166,6 +168,7 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
       mobileNo: editMobileNo.trim() || undefined,
       remarks: editRemarks.trim() || undefined,
       rmk: editRemarks.trim() || undefined,
+      ...(targetPerson?.outOfUnitCategory ? { outOfUnitRemarks: editRemarks.trim() || undefined } : {}),
     });
 
     showNotification('পার্সোনেল তথ্য সফলভাবে পরিবর্তন ও সংরক্ষণ করা হয়েছে।');
@@ -602,14 +605,14 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
               )}
             </div>
 
-            {/* Enlist Soldier (RSM Role) */}
-            {currentUser.role === 'RSM' && !isGuest && onOpenAddModal && (
+            {/* Enlist / Add Soldier Button */}
+            {!isGuest && onOpenAddModal && ['RSM', 'Admin', 'Offr', 'CO', 'BSM', 'P BSM', 'Q BSM', 'R BSM', 'HQ BSM', 'EME JCO'].includes(currentUser.role) && (
               <button
                 onClick={onOpenAddModal}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-900/40 transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Enlist Soldier</span>
+                <span>নতুন যোগ করুন</span>
               </button>
             )}
           </div>
@@ -820,13 +823,14 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
               </th>
               <th className="py-3 px-3 w-16 text-center">Blood</th>
               <th className="py-3 px-3 w-20 text-center">Med Cat</th>
+              <th className="py-3 px-3 min-w-[160px]">Remarks (মন্তব্য)</th>
               <th className="py-3 px-3 w-24 text-center">Actions</th>
             </tr>
           </thead>
           <tbody className={isLight ? "divide-y divide-slate-200" : "divide-y divide-slate-800/80"}>
             {filteredPersonnel.length === 0 ? (
               <tr>
-                <td colSpan={8} className={`py-12 text-center ${isLight ? 'text-slate-500 bg-slate-50' : 'text-slate-400 bg-slate-900/50'}`}>
+                <td colSpan={9} className={`py-12 text-center ${isLight ? 'text-slate-500 bg-slate-50' : 'text-slate-400 bg-slate-900/50'}`}>
                   <div className="max-w-xs mx-auto space-y-2">
                     <Filter className={`w-8 h-8 mx-auto ${isLight ? 'text-slate-400' : 'text-slate-600'}`} />
                     <p className={`font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>No personnel match current criteria</p>
@@ -990,7 +994,24 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
                         </select>
                       </td>
 
-                      {/* 10. Actions */}
+                      {/* 10. Remarks (Inline Edit) */}
+                      <td className="py-1 px-1.5">
+                        <input
+                          type="text"
+                          value={editRemarks}
+                          onChange={(e) => setEditRemarks(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') saveInlineEdit(person.id);
+                            if (e.key === 'Escape') cancelInlineEdit();
+                          }}
+                          placeholder="মন্তব্য লিখুন..."
+                          className={`w-full min-w-[140px] border border-amber-500 rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-amber-400 ${
+                            isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                          }`}
+                        />
+                      </td>
+
+                      {/* 11. Actions */}
                       <td className="py-1 px-2 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1">
                           <button
@@ -1184,7 +1205,25 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
                       </span>
                     </td>
 
-                    {/* 10. Actions */}
+                    {/* 10. Remarks (Inline Editable) */}
+                    <td className="py-2 px-3">
+                      <InlineRemarksCell
+                        value={person.outOfUnitRemarks || person.remarks || person.rmk || ''}
+                        isLight={isLight}
+                        readOnly={!canEditPerson(person)}
+                        minWidthClass="min-w-[140px]"
+                        onSave={(val) => {
+                          updatePersonnel(person.id, {
+                            remarks: val || undefined,
+                            rmk: val || undefined,
+                            ...(person.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                          });
+                          showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                        }}
+                      />
+                    </td>
+
+                    {/* 11. Actions */}
                     <td className="py-2.5 px-3 text-center whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">
                         {(onEditPerson || canEditPerson(person)) && (

@@ -143,4 +143,25 @@ table td,
     width: 100% !important;
     height: auto !important;
   }
+
+  body.printing-spd-march-state {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.printing-spd-march-state > *:not(#spd-march-state-print-portal) {
+    display: none !important;
+  }
+
+  body.printing-spd-march-state #spd-march-state-print-portal {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+  }
 }

@@ -635,6 +635,7 @@ export interface TeamMemberSnapshot {
   battery: string;
   trade?: string;
   status?: string;
+  remarks?: string;
 }
 
 export interface CustomTeam {
@@ -643,6 +644,7 @@ export interface CustomTeam {
   year?: number;
   description?: string;
   memberIds: string[];
+  memberRemarks?: Record<string, string>;
   createdAt: string;
   updatedAt?: string;
   createdBy?: string;

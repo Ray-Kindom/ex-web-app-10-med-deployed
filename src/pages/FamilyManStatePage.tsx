@@ -25,6 +25,7 @@ import {
   toBanglaDigits,
 } from '../data/familyManSeedData';
 import { FamilyManPrintSheet } from '../components/parade/FamilyManPrintSheet';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import { sortBySeniority } from '../utils/seniorityUtils';
 import {
   Home,
@@ -1208,8 +1209,25 @@ export const FamilyManStatePage: React.FC<FamilyManStatePageProps> = ({ onViewDo
                               <span className="text-slate-500">—</span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 text-slate-400">
-                            {item.remarks || '—'}
+                          <td className="py-2 px-3">
+                            <InlineRemarksCell
+                              value={item.remarks || ''}
+                              isLight={isLight}
+                              readOnly={isGuest}
+                              onSave={async (val) => {
+                                const nextList = records.map((r) =>
+                                  r.id === item.id
+                                    ? {
+                                        ...r,
+                                        remarks: val,
+                                        updatedAt: new Date().toISOString(),
+                                      }
+                                    : r
+                                );
+                                await persistRecords(nextList);
+                                showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                              }}
+                            />
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap print:hidden">
                             {!isGuest ? (

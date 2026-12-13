@@ -16,6 +16,7 @@ import {
 } from '../lib/supabase';
 import { sortBySeniority } from '../utils/seniorityUtils';
 import { RankBadge } from '../components/common/RankBadge';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import {
   PlaneTakeoff,
   BarChart3,
@@ -85,6 +86,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
     addPersonnelActivity,
     updatePersonnelActivity,
     deletePersonnelActivity,
+    updatePersonnel,
     theme,
   } = useApp();
   const isLight = theme === 'light';
@@ -630,6 +632,36 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
 
     setInlineEditingId(null);
     showNotification(`${rec.rk} ${rec.name}-এর ছুটি/পাস তথ্য আপডেট করা হয়েছে।`);
+  };
+
+  const handleQuickSaveLeaveRemarks = async (rec: LeaveManagementRecord, val: string) => {
+    if (isGuest) return;
+    const person = personnelMap.get(rec.personnelId) || personnelMap.get((rec.snkNo || '').toLowerCase());
+    const updatedRemarks = val.trim() || undefined;
+    const updatedRec: LeaveManagementRecord = {
+      ...rec,
+      remarks: updatedRemarks,
+    };
+    const existsInSaved = records.some((r) => r.id === rec.id);
+    const nextRecords = existsInSaved
+      ? records.map((r) => (r.id === rec.id ? updatedRec : r))
+      : [updatedRec, ...records];
+    await persistRecords(nextRecords);
+    if (person) {
+      if (rec.status === 'Active' && (rec.leaveType === 'P/Lve' || rec.leaveType === 'C/Lve')) {
+        updatePersonnel(person.id, {
+          remarks: updatedRemarks,
+          rmk: updatedRemarks,
+          outOfUnitRemarks: updatedRemarks,
+        });
+      }
+      if (rec.activityId) {
+        updatePersonnelActivity(person.id, rec.activityId, {
+          remarks: updatedRemarks,
+        });
+      }
+    }
+    showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
   };
 
   const handleSaveLeaveModal = async (e: React.FormEvent) => {
@@ -1578,10 +1610,13 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                         <td className="py-2.5 px-3 max-w-xs truncate">
                           {rec.addressOrDestination || '-'}
                         </td>
-                        <td className="py-2.5 px-3 max-w-xs">
-                          <span className={rec.remarks ? (isLight ? 'text-slate-800 font-medium' : 'text-amber-300 font-medium') : 'text-slate-500'}>
-                            {rec.remarks || '-'}
-                          </span>
+                        <td className="py-2 px-3">
+                          <InlineRemarksCell
+                            value={rec.remarks || ''}
+                            isLight={isLight}
+                            readOnly={isGuest}
+                            onSave={(val) => handleQuickSaveLeaveRemarks(rec, val)}
+                          />
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
@@ -1694,6 +1729,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                       <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                       <th className="py-2.5 px-3">ব্যাটারী</th>
                       <th className="py-2.5 px-3">বর্তমান অবস্থা</th>
+                      <th className="py-2.5 px-3 min-w-[150px]">মন্তব্য (Remarks)</th>
                       <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                     </tr>
                   </thead>
@@ -1715,6 +1751,21 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                         </td>
                         <td className="py-2 px-3 font-mono">{p.battery}</td>
                         <td className="py-2 px-3 text-slate-500">{p.status}</td>
+                        <td className="py-2 px-3">
+                          <InlineRemarksCell
+                            value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                            isLight={isLight}
+                            readOnly={isGuest}
+                            onSave={(val) => {
+                              updatePersonnel(p.id, {
+                                remarks: val || undefined,
+                                rmk: val || undefined,
+                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                              });
+                              showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                            }}
+                          />
+                        </td>
                         <td className="py-2 px-3 text-right whitespace-nowrap">
                           {!isGuest && (
                             <button
@@ -1745,6 +1796,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                       <th className="py-2.5 px-3 text-center">কতবার কাটিয়েছে</th>
                       <th className="py-2.5 px-3 text-center">মোট দিন</th>
                       <th className="py-2.5 px-3">সর্বশেষ তারিখ</th>
+                      <th className="py-2.5 px-3 min-w-[150px]">মন্তব্য (Remarks)</th>
                       <th className="py-2.5 px-3 text-right">ডসিয়ার</th>
                     </tr>
                   </thead>
@@ -1768,6 +1820,21 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                         <td className="py-2 px-3 text-center font-mono font-bold text-emerald-500">{count} বার</td>
                         <td className="py-2 px-3 text-center font-mono font-bold">{totalDays} দিন</td>
                         <td className="py-2 px-3 font-mono">{lastDate || '-'}</td>
+                        <td className="py-2 px-3">
+                          <InlineRemarksCell
+                            value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                            isLight={isLight}
+                            readOnly={isGuest}
+                            onSave={(val) => {
+                              updatePersonnel(p.id, {
+                                remarks: val || undefined,
+                                rmk: val || undefined,
+                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                              });
+                              showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                            }}
+                          />
+                        </td>
                         <td className="py-2 px-3 text-right">
                           {onViewDossier && (
                             <button
@@ -2026,10 +2093,13 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                           <td className="py-2 px-3 max-w-xs truncate">
                             {rec.addressOrDestination || '-'} {rec.authority ? `• [${rec.authority}]` : ''}
                           </td>
-                          <td className="py-2 px-3 max-w-xs">
-                            <span className={rec.remarks ? (isLight ? 'text-slate-800 font-medium' : 'text-amber-300 font-medium') : 'text-slate-500'}>
-                              {rec.remarks || '-'}
-                            </span>
+                          <td className="py-2 px-3">
+                            <InlineRemarksCell
+                              value={rec.remarks || ''}
+                              isLight={isLight}
+                              readOnly={isGuest}
+                              onSave={(val) => handleQuickSaveLeaveRemarks(rec, val)}
+                            />
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <span

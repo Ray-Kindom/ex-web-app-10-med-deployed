@@ -12,6 +12,7 @@ import {
 } from '../types';
 import { sortBySeniority } from '../utils/seniorityUtils';
 import { RankBadge } from '../components/common/RankBadge';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import {
   TrgModuleType,
   TrgModuleDef,
@@ -41,6 +42,8 @@ import {
   saveRetStateToSupabase,
   fetchIpftStateFromSupabase,
   saveIpftStateToSupabase,
+  fetchSpdMarchStateFromSupabase,
+  saveSpdMarchStateToSupabase,
 } from '../lib/supabase';
 import {
   RET_BATTERY_ORDER,
@@ -82,9 +85,28 @@ import {
   isExplicitCatCPersonnel,
   padIpftTwoDigits,
 } from '../data/ipftStateSeedData';
+import {
+  SPD_MARCH_BATTERY_ORDER,
+  SPD_MARCH_MATRIX_COLUMN_META,
+  SpdMarchBatteryKey,
+  SpdMarchBatteryRow,
+  SpdMarchMatrixColumnKey,
+  SpdMarchNonAttendedEntry,
+  SpdMarchYearStateSnapshot,
+  INITIAL_SPD_MARCH_STATE_2026,
+  buildSpdMarchRowsFromLiveDatabase,
+  computeSpdMarchRow,
+  computeSpdMarchTotalRow,
+  createEmptySpdMarchYearState,
+  formatSpdStateDateDDMMYYYY,
+  getSpdBanglaBattery,
+  isExplicitExemptedPersonnel,
+  padSpdTwoDigits,
+} from '../data/spdMarchStateSeedData';
 import { toBanglaDigits } from '../data/familyManSeedData';
 import { RetStatePrintSheet } from '../components/trg/RetStatePrintSheet';
 import { IpftStatePrintSheet } from '../components/trg/IpftStatePrintSheet';
+import { SpdMarchStatePrintSheet } from '../components/trg/SpdMarchStatePrintSheet';
 import {
   downloadRetStatePdf,
   downloadRetStateExcel,
@@ -97,6 +119,12 @@ import {
   downloadIpftCategoryNominalPdf,
   downloadIpftCategoryNominalExcel,
 } from '../utils/ipftStateExport';
+import {
+  downloadSpdMarchStatePdf,
+  downloadSpdMarchStateExcel,
+  downloadSpdMarchCategoryNominalPdf,
+  downloadSpdMarchCategoryNominalExcel,
+} from '../utils/spdMarchStateExport';
 import {
   Target,
   Search,
@@ -183,7 +211,7 @@ const formatSpdDateLabel = (dateStr: string): string => {
 export const TrgStatePage: React.FC<TrgStatePageProps> = ({
   onViewDossier,
 }) => {
-  const { personnelList, showNotification, isGuest, theme } = useApp();
+  const { personnelList, updatePersonnel, showNotification, isGuest, theme } = useApp();
   const isLight = theme === 'light';
 
   // Training state records, IPFT boards, & custom training modules strictly from Supabase `trg_state`
@@ -202,11 +230,18 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     '2026::2nd Biannual': INITIAL_IPFT_STATE_2026_2ND,
   });
 
+  const [spdMarchStateByYear, setSpdMarchStateByYear] = useState<
+    Record<string, SpdMarchYearStateSnapshot>
+  >({
+    '2026': INITIAL_SPD_MARCH_STATE_2026,
+  });
+
   const loadFromSupabase = useCallback(async () => {
-    const [res, retRes, ipftRes] = await Promise.all([
+    const [res, retRes, ipftRes, spdRes] = await Promise.all([
       fetchTrgStateFromSupabase(),
       fetchRetStateFromSupabase(),
       fetchIpftStateFromSupabase(),
+      fetchSpdMarchStateFromSupabase(),
     ]);
     if (res.success) {
       setRecords(res.records);
@@ -241,6 +276,18 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         const seededIpft = { '2026::2nd Biannual': INITIAL_IPFT_STATE_2026_2ND };
         setIpftStateByKey(seededIpft);
         saveIpftStateToSupabase(seededIpft).catch(() => {});
+      }
+    }
+    if (spdRes.success) {
+      if (spdRes.statesByYear && Object.keys(spdRes.statesByYear).length > 0) {
+        setSpdMarchStateByYear({
+          '2026': INITIAL_SPD_MARCH_STATE_2026,
+          ...spdRes.statesByYear,
+        });
+      } else {
+        const seededSpd = { '2026': INITIAL_SPD_MARCH_STATE_2026 };
+        setSpdMarchStateByYear(seededSpd);
+        saveSpdMarchStateToSupabase(seededSpd).catch(() => {});
       }
     }
     setIsLoading(false);
@@ -421,6 +468,45 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
   const [isDownloadingRetPdf, setIsDownloadingRetPdf] = useState(false);
   const retNominalSectionRef = useRef<HTMLDivElement | null>(null);
 
+  // Official Speed March State Sheet editing, drilldown, non-attended list & print modal state
+  const [spdMarchViewMode, setSpdMarchViewMode] = useState<'state' | 'groups'>('state');
+  const [isSpdMarchPrintOpen, setIsSpdMarchPrintOpen] = useState(false);
+  const [isDownloadingSpdMarchPdf, setIsDownloadingSpdMarchPdf] = useState(false);
+  const [isEditingSpdMarchMatrix, setIsEditingSpdMarchMatrix] = useState(false);
+  const [draftSpdMarchRows, setDraftSpdMarchRows] = useState<SpdMarchBatteryRow[]>([]);
+  const [draftSpdMarchDate, setDraftSpdMarchDate] = useState('2026-09-14');
+  const [selectedSpdMarchMatrixCell, setSelectedSpdMarchMatrixCell] = useState<{
+    battery: SpdMarchBatteryKey | 'All';
+    column: SpdMarchMatrixColumnKey;
+  } | null>(null);
+  const [spdMarchCatSearch, setSpdMarchCatSearch] = useState('');
+  const [isSpdMarchQuickTagOpen, setIsSpdMarchQuickTagOpen] = useState(false);
+  const [spdMarchQuickTagSearch, setSpdMarchQuickTagSearch] = useState('');
+  const [spdMarchNaBtyFilter, setSpdMarchNaBtyFilter] = useState<SpdMarchBatteryKey | 'All'>('All');
+  const [spdMarchNaSearch, setSpdMarchNaSearch] = useState('');
+  const spdMarchNominalSectionRef = useRef<HTMLDivElement | null>(null);
+
+  // Inline Edit & Modal states for Speed March Non-Attended List
+  const [editingSpdMarchNaId, setEditingSpdMarchNaId] = useState<string | null>(null);
+  const [inlineSpdMarchNaRankTrade, setInlineSpdMarchNaRankTrade] = useState('');
+  const [inlineSpdMarchNaName, setInlineSpdMarchNaName] = useState('');
+  const [inlineSpdMarchNaBattery, setInlineSpdMarchNaBattery] =
+    useState<SpdMarchBatteryKey>('P Bty');
+  const [inlineSpdMarchNaReason, setInlineSpdMarchNaReason] = useState('');
+  const [inlineSpdMarchNaLocation, setInlineSpdMarchNaLocation] = useState('');
+  const [inlineSpdMarchNaRemarks, setInlineSpdMarchNaRemarks] = useState('');
+  const [isSpdMarchNaModalOpen, setIsSpdMarchNaModalOpen] = useState(false);
+  const [spdMarchNaSoldierSearch, setSpdMarchNaSoldierSearch] = useState('');
+  const [spdMarchNaFormSnkNo, setSpdMarchNaFormSnkNo] = useState('');
+  const [spdMarchNaFormPersonnelId, setSpdMarchNaFormPersonnelId] = useState('');
+  const [spdMarchNaFormRankTradeBn, setSpdMarchNaFormRankTradeBn] = useState('');
+  const [spdMarchNaFormNameBn, setSpdMarchNaFormNameBn] = useState('');
+  const [spdMarchNaFormBattery, setSpdMarchNaFormBattery] =
+    useState<SpdMarchBatteryKey>('P Bty');
+  const [spdMarchNaFormReasonBn, setSpdMarchNaFormReasonBn] = useState('');
+  const [spdMarchNaFormLocationBn, setSpdMarchNaFormLocationBn] = useState('হাজির');
+  const [spdMarchNaFormRemarksBn, setSpdMarchNaFormRemarksBn] = useState('');
+
   // New / Edit Custom Training Module Modal
   const [isModuleModalOpen, setIsModuleModalOpen] = useState(false);
   const [editingModuleDef, setEditingModuleDef] = useState<TrgModuleDef | null>(null);
@@ -464,6 +550,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
   const [inlineEditScore, setInlineEditScore] = useState('');
   const [inlineEditDate, setInlineEditDate] = useState('');
   const [inlineEditLocation, setInlineEditLocation] = useState('');
+  const [inlineEditRemarks, setInlineEditRemarks] = useState('');
 
   const isSpdMarchSelected = isYearlyDateGroupModule(selectedModule);
   const activeYearlyModKey = isGrenFiringModule(selectedModule) ? 'gren_firing' : 'spd_march';
@@ -1060,6 +1147,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           battery: IpftBatteryKey;
           categoryLabel: string;
           locationOrDetail: string;
+          remarks?: string;
           canUntagField?: 'catCSnkNos' | 'over45SnkNos';
         }>,
       };
@@ -1120,6 +1208,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       battery: IpftBatteryKey;
       categoryLabel: string;
       locationOrDetail: string;
+      remarks?: string;
       canUntagField?: 'catCSnkNos' | 'over45SnkNos';
     }> = [];
 
@@ -1249,6 +1338,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         battery: normBty,
         categoryLabel,
         locationOrDetail: locDetail || '—',
+        remarks: p.remarks || p.rmk || recFailed?.remarks || recPassed?.remarks || '',
         canUntagField,
       });
     });
@@ -1264,9 +1354,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         seenKeys.add(k);
         countsByBattery[normBty]++;
         if (bty !== 'All' && normBty !== bty) return;
+        const foundP = findPerson(rec.snkNo, rec.personnelId);
         allMatched.push({
           key: k,
-          person: findPerson(rec.snkNo, rec.personnelId),
+          person: foundP,
           snkNo: rec.snkNo,
           rk: rec.rk,
           trade: '-',
@@ -1274,6 +1365,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           battery: normBty,
           categoryLabel: `${res.toUpperCase()} (${rec.boardName || 'বোর্ড'})`,
           locationOrDetail: rec.location || rec.date || '—',
+          remarks: foundP?.remarks || foundP?.rmk || rec.remarks || '',
         });
       });
     }
@@ -1283,7 +1375,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       ? allMatched.filter((item) => {
           const hay = `${item.snkNo} ${item.rk} ${item.trade} ${item.name} ${item.battery} ${getIpftBanglaBattery(
             item.battery
-          )} ${item.categoryLabel} ${item.locationOrDetail}`.toLowerCase();
+          )} ${item.categoryLabel} ${item.locationOrDetail} ${item.remarks || ''}`.toLowerCase();
           return hay.includes(q);
         })
       : allMatched;
@@ -1547,6 +1639,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           battery: RetBatteryKey;
           categoryLabel: string;
           locationOrDetail: string;
+          remarks?: string;
           canUntagField?: 'over45SnkNos' | 'failedSnkNos';
         }>,
       };
@@ -1603,6 +1696,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       battery: RetBatteryKey;
       categoryLabel: string;
       locationOrDetail: string;
+      remarks?: string;
       canUntagField?: 'over45SnkNos' | 'failedSnkNos';
     }> = [];
 
@@ -1715,6 +1809,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         battery: normBty,
         categoryLabel,
         locationOrDetail: locDetail || '—',
+        remarks: p.remarks || p.rmk || recFailed?.remarks || recPassed?.remarks || '',
         canUntagField,
       });
     });
@@ -1732,9 +1827,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         seenKeys.add(k);
         countsByBattery[normBty]++;
         if (bty !== 'All' && normBty !== bty) return;
+        const foundP = findPerson(rec.snkNo, rec.personnelId);
         allMatched.push({
           key: k,
-          person: findPerson(rec.snkNo, rec.personnelId),
+          person: foundP,
           snkNo: rec.snkNo,
           rk: rec.rk,
           trade: '-',
@@ -1742,6 +1838,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           battery: normBty,
           categoryLabel: `${res.toUpperCase()} (${rec.boardName || 'বোর্ড'})`,
           locationOrDetail: rec.location || rec.date || '—',
+          remarks: foundP?.remarks || foundP?.rmk || rec.remarks || '',
         });
       });
     }
@@ -1751,7 +1848,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       ? allMatched.filter((item) => {
           const hay = `${item.snkNo} ${item.rk} ${item.trade} ${item.name} ${item.battery} ${getRetBanglaBattery(
             item.battery
-          )} ${item.categoryLabel} ${item.locationOrDetail}`.toLowerCase();
+          )} ${item.categoryLabel} ${item.locationOrDetail} ${item.remarks || ''}`.toLowerCase();
           return hay.includes(q);
         })
       : allMatched;
@@ -1970,16 +2067,19 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     );
   }, [syncedRecords, selectedModule, isSpdMarchSelected]);
 
-  // Available Years under Spd March (current year + previous year + all years with records/custom dates)
+  // Available Years under Spd March / Gren Firing (current year + previous year + all years with records/custom dates/state)
   const spdMarchYears = useMemo(() => {
     const nowYear = new Date().getFullYear();
     const set = new Set<string>([String(nowYear), String(nowYear - 1)]);
+    if (!selectedModule || !isGrenFiringModule(selectedModule)) {
+      Object.keys(spdMarchStateByYear).forEach((yr) => set.add(yr));
+    }
     spdMarchRecordsAll.forEach((r) => set.add(inferIpftYear(r)));
     Object.entries(customSpdDatesByYear).forEach(([yr, dates]) => {
       if (Array.isArray(dates) && dates.length > 0) set.add(yr);
     });
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [spdMarchRecordsAll, customSpdDatesByYear]);
+  }, [spdMarchRecordsAll, customSpdDatesByYear, spdMarchStateByYear, selectedModule]);
 
   // Tree counts per year for Spd March (records & unique soldiers)
   const spdMarchTreeCounts = useMemo(() => {
@@ -2016,6 +2116,395 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     });
     return map;
   }, [spdMarchRecordsInYear, getSoldierKey]);
+
+  // ==================== OFFICIAL SPEED MARCH STATE COMPUTATIONS ====================
+  const activeSpdMarchState = useMemo<SpdMarchYearStateSnapshot>(() => {
+    const yr = selectedSpdMarchYear || '2026';
+    if (spdMarchStateByYear[yr]) return spdMarchStateByYear[yr];
+    if (yr === '2026') return INITIAL_SPD_MARCH_STATE_2026;
+    return createEmptySpdMarchYearState(yr);
+  }, [selectedSpdMarchYear, spdMarchStateByYear]);
+
+  const activeSpdMarchComputedRows = useMemo(
+    () =>
+      (isEditingSpdMarchMatrix ? draftSpdMarchRows : activeSpdMarchState.rows).map(
+        computeSpdMarchRow
+      ),
+    [isEditingSpdMarchMatrix, draftSpdMarchRows, activeSpdMarchState.rows]
+  );
+
+  const activeSpdMarchTotalRow = useMemo(
+    () =>
+      computeSpdMarchTotalRow(
+        isEditingSpdMarchMatrix ? draftSpdMarchRows : activeSpdMarchState.rows
+      ),
+    [isEditingSpdMarchMatrix, draftSpdMarchRows, activeSpdMarchState.rows]
+  );
+
+  const spdMarchNaCountsByBattery = useMemo(() => {
+    const map: Record<SpdMarchBatteryKey, number> = {
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      'HQ Bty': 0,
+      EME: 0,
+    };
+    activeSpdMarchState.nonAttended.forEach((item) => {
+      if (map[item.battery] !== undefined) map[item.battery]++;
+    });
+    return map;
+  }, [activeSpdMarchState.nonAttended]);
+
+  const filteredSpdMarchNonAttended = useMemo(() => {
+    const sorted = [...activeSpdMarchState.nonAttended].sort(
+      (a, b) => (a.serialOrder || 0) - (b.serialOrder || 0)
+    );
+    return sorted.filter((entry) => {
+      if (spdMarchNaBtyFilter !== 'All' && entry.battery !== spdMarchNaBtyFilter) return false;
+      if (spdMarchNaSearch.trim()) {
+        const q = spdMarchNaSearch.toLowerCase().trim();
+        const hay = `${entry.rankTradeBn} ${entry.nameBn} ${getSpdBanglaBattery(entry.battery)} ${entry.battery} ${entry.reasonBn} ${entry.locationBn} ${entry.remarksBn} ${entry.snkNo || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [activeSpdMarchState.nonAttended, spdMarchNaBtyFilter, spdMarchNaSearch]);
+
+  const spdMarchCategoryNominalData = useMemo(() => {
+    if (!selectedSpdMarchMatrixCell) return null;
+    const col = selectedSpdMarchMatrixCell.column;
+    const bty = selectedSpdMarchMatrixCell.battery;
+
+    const targetCountRow =
+      bty === 'All'
+        ? activeSpdMarchTotalRow
+        : activeSpdMarchComputedRows.find((r) => r.battery === bty) || activeSpdMarchTotalRow;
+    const matrixCount = Number((targetCountRow as any)[col]) || 0;
+
+    if (col === 'notAtnd') {
+      return {
+        column: col,
+        battery: bty,
+        matrixCount,
+        totalMatches: activeSpdMarchState.nonAttended.filter(
+          (e) => bty === 'All' || e.battery === bty
+        ).length,
+        countsByBattery: spdMarchNaCountsByBattery,
+        items: [] as Array<{
+          key: string;
+          person?: Personnel;
+          snkNo: string;
+          rk: string;
+          trade: string;
+          name: string;
+          battery: SpdMarchBatteryKey;
+          categoryLabel: string;
+          locationOrDetail: string;
+          remarks?: string;
+          canUntagField?: 'catCSnkNos' | 'exemptedSnkNos' | 'over45SnkNos';
+        }>,
+      };
+    }
+
+    const catCTagList = activeSpdMarchState.catCSnkNos || [];
+    const exemptedTagList = activeSpdMarchState.exemptedSnkNos || [];
+    const over45TagList = activeSpdMarchState.over45SnkNos || [];
+    const nonAtndIdSet = new Set<string>();
+    const nonAtndSnkSet = new Set<string>();
+    activeSpdMarchState.nonAttended.forEach((na) => {
+      if (na.personnelId) nonAtndIdSet.add(na.personnelId.trim());
+      if (na.snkNo) nonAtndSnkSet.add(na.snkNo.trim().toLowerCase());
+    });
+
+    const uniformedPers = sortBySeniority(
+      (personnelList || []).filter((p) => {
+        const norm = normalizeBattery(p.battery || '');
+        if (!SPD_MARCH_BATTERY_ORDER.includes(norm as SpdMarchBatteryKey)) return false;
+        const isCiv = p.status === 'Civilian' || p.rk === 'Civilian' || p.trade === 'Civilian';
+        const isEre = p.status === 'ERE' || p.outOfUnitCategory === 'ERE';
+        return !isCiv && !isEre;
+      })
+    );
+
+    const countsByBattery: Record<SpdMarchBatteryKey, number> = {
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      'HQ Bty': 0,
+      EME: 0,
+    };
+
+    const allMatched: Array<{
+      key: string;
+      person?: Personnel;
+      snkNo: string;
+      rk: string;
+      trade: string;
+      name: string;
+      battery: SpdMarchBatteryKey;
+      categoryLabel: string;
+      locationOrDetail: string;
+      remarks?: string;
+      canUntagField?: 'catCSnkNos' | 'exemptedSnkNos' | 'over45SnkNos';
+    }> = [];
+
+    const seenKeys = new Set<string>();
+
+    uniformedPers.forEach((p) => {
+      const normBty = normalizeBattery(p.battery || 'HQ Bty') as SpdMarchBatteryKey;
+      const snk = (p.snkNo || p.id || '').trim();
+      const snkLower = snk.toLowerCase();
+      const pKey = p.id ? `id:${p.id}` : `snk:${snkLower}`;
+      seenKeys.add(pKey);
+
+      const isOffr = isOfficerRank(p.rk);
+      const isExempted = !isOffr && isExplicitExemptedPersonnel(p, exemptedTagList);
+      const isOver45 = !isOffr && !isExempted && isExplicitOver45Personnel(p, over45TagList);
+      const isCatC = !isOffr && !isExempted && !isOver45 && isExplicitCatCPersonnel(p, catCTagList);
+      const isMsn = !isOffr && !isExempted && (p.status === 'Msn' || p.outOfUnitCategory === 'Msn');
+      const isAttsOsl =
+        !isOffr &&
+        !isExempted &&
+        !isMsn &&
+        (p.status === 'Att' ||
+          p.outOfUnitCategory === 'Att' ||
+          p.status === 'Attached Out' ||
+          p.status === 'AWOL' ||
+          p.status === 'AWOL/OSL');
+      const isOut = isOffr || isExempted || isOver45 || isCatC || isMsn || isAttsOsl;
+      const isPresent = !isOut;
+      const isNotAtnd =
+        (p.id ? nonAtndIdSet.has(p.id.trim()) : false) ||
+        (snkLower ? nonAtndSnkSet.has(snkLower) : false);
+      const marchCount = spdMarchCountMap.get(pKey) || 0;
+      const isAtnd = isPresent && !isNotAtnd;
+
+      let matchesCol = false;
+      let categoryLabel = '';
+      let canUntagField: 'catCSnkNos' | 'exemptedSnkNos' | 'over45SnkNos' | undefined =
+        undefined;
+
+      if (col === 'posted') {
+        matchesCol = true;
+        categoryLabel = isOffr
+          ? 'OFFR'
+          : isExempted
+          ? 'EXEMPTED'
+          : isOver45
+          ? '45-OVER'
+          : isCatC
+          ? 'CAT-C'
+          : isMsn
+          ? 'MSN'
+          : isAttsOsl
+          ? 'ATTS/OSL'
+          : isNotAtnd
+          ? 'NOT ATND'
+          : 'PRESENT';
+      } else if (col === 'attsOsl') {
+        matchesCol = isAttsOsl;
+        categoryLabel = p.status === 'AWOL' || p.status === 'AWOL/OSL' ? 'OSL' : 'ATTS';
+      } else if (col === 'msn') {
+        matchesCol = isMsn;
+        categoryLabel = 'MSN';
+      } else if (col === 'catC') {
+        matchesCol = isCatC;
+        categoryLabel = 'CAT-C';
+        if (catCTagList.some((s) => s.trim().toLowerCase() === snkLower)) {
+          canUntagField = 'catCSnkNos';
+        }
+      } else if (col === 'exempted') {
+        matchesCol = isExempted;
+        categoryLabel = isNCURank(p.rk, p.trade)
+          ? 'NC(U)'
+          : isNCERank(p.rk, p.trade)
+          ? 'NC(E)'
+          : 'EXEMPTED';
+        if (exemptedTagList.some((s) => s.trim().toLowerCase() === snkLower)) {
+          canUntagField = 'exemptedSnkNos';
+        }
+      } else if (col === 'over45') {
+        matchesCol = isOver45;
+        categoryLabel = '45-OVER';
+        if (over45TagList.some((s) => s.trim().toLowerCase() === snkLower)) {
+          canUntagField = 'over45SnkNos';
+        }
+      } else if (col === 'offr') {
+        matchesCol = isOffr;
+        categoryLabel = 'OFFR';
+      } else if (col === 'totalOut') {
+        matchesCol = isOut;
+        categoryLabel = isOffr
+          ? 'OFFR'
+          : isExempted
+          ? 'EXEMPTED'
+          : isOver45
+          ? '45-OVER'
+          : isCatC
+          ? 'CAT-C'
+          : isMsn
+          ? 'MSN'
+          : 'ATTS/OSL';
+      } else if (col === 'present') {
+        matchesCol = isPresent;
+        categoryLabel = isNotAtnd ? 'NOT ATND' : 'PRESENT';
+      } else if (col === 'atnd') {
+        matchesCol = isAtnd || marchCount > 0;
+        categoryLabel = marchCount > 0 ? `${toBanglaDigits(marchCount)} বার` : 'ATND';
+      } else if (col === 'summary1st') {
+        matchesCol = marchCount === 1;
+        categoryLabel = '১ম বার (1st)';
+      } else if (col === 'summary2nd') {
+        matchesCol = marchCount === 2;
+        categoryLabel = '২য় বার (2nd)';
+      } else if (col === 'summary3rd') {
+        matchesCol = marchCount === 3;
+        categoryLabel = '৩য় বার (3rd)';
+      } else if (col === 'summary4th') {
+        matchesCol = marchCount === 4;
+        categoryLabel = '৪র্থ বার (4th)';
+      } else if (col === 'summary5th') {
+        matchesCol = marchCount >= 5;
+        categoryLabel = '৫ম+ বার (5th)';
+      }
+
+      if (!matchesCol) return;
+
+      countsByBattery[normBty]++;
+      if (bty !== 'All' && normBty !== bty) return;
+
+      const locDetail =
+        (isAttsOsl || isMsn) && (p.outOfUnitLocation || p.location)
+          ? p.outOfUnitLocation || p.location || p.status
+          : p.status === 'In Unit' || p.status === 'Present'
+          ? 'হাজির (In Unit)'
+          : p.outOfUnitLocation || p.location || p.statusDetails || p.status;
+
+      allMatched.push({
+        key: pKey,
+        person: p,
+        snkNo: p.snkNo || p.id,
+        rk: p.rk,
+        trade: p.trade || '-',
+        name: p.name,
+        battery: normBty,
+        categoryLabel,
+        locationOrDetail: locDetail || '—',
+        remarks: p.remarks || p.rmk || '',
+        canUntagField,
+      });
+    });
+
+    if (
+      col === 'atnd' ||
+      col === 'summary1st' ||
+      col === 'summary2nd' ||
+      col === 'summary3rd' ||
+      col === 'summary4th' ||
+      col === 'summary5th'
+    ) {
+      spdMarchRecordsInYear.forEach((rec) => {
+        const k = getSoldierKey(rec);
+        if (seenKeys.has(k)) return;
+        const cnt = spdMarchCountMap.get(k) || 0;
+        const hit =
+          col === 'atnd'
+            ? cnt > 0
+            : col === 'summary1st'
+            ? cnt === 1
+            : col === 'summary2nd'
+            ? cnt === 2
+            : col === 'summary3rd'
+            ? cnt === 3
+            : col === 'summary4th'
+            ? cnt === 4
+            : cnt >= 5;
+        if (!hit) return;
+        const normBty = normalizeBattery(rec.battery || 'HQ Bty') as SpdMarchBatteryKey;
+        if (!SPD_MARCH_BATTERY_ORDER.includes(normBty)) return;
+        seenKeys.add(k);
+        countsByBattery[normBty]++;
+        if (bty !== 'All' && normBty !== bty) return;
+        const foundP = findPerson(rec.snkNo, rec.personnelId);
+        allMatched.push({
+          key: k,
+          person: foundP,
+          snkNo: rec.snkNo,
+          rk: rec.rk,
+          trade: '-',
+          name: rec.name,
+          battery: normBty,
+          categoryLabel: `${toBanglaDigits(cnt)} বার`,
+          locationOrDetail: rec.date || '—',
+          remarks: foundP?.remarks || foundP?.rmk || rec.remarks || '',
+        });
+      });
+    }
+
+    const q = spdMarchCatSearch.trim().toLowerCase();
+    const filteredItems = q
+      ? allMatched.filter((item) => {
+          const hay = `${item.snkNo} ${item.rk} ${item.trade} ${item.name} ${item.battery} ${getSpdBanglaBattery(
+            item.battery
+          )} ${item.categoryLabel} ${item.locationOrDetail} ${item.remarks || ''}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : allMatched;
+
+    return {
+      column: col,
+      battery: bty,
+      matrixCount,
+      totalMatches: allMatched.length,
+      countsByBattery,
+      items: filteredItems,
+    };
+  }, [
+    selectedSpdMarchMatrixCell,
+    activeSpdMarchTotalRow,
+    activeSpdMarchComputedRows,
+    activeSpdMarchState,
+    spdMarchNaCountsByBattery,
+    spdMarchRecordsInYear,
+    spdMarchCountMap,
+    personnelList,
+    spdMarchCatSearch,
+    getSoldierKey,
+    findPerson,
+  ]);
+
+  const spdMarchQuickTagCandidates = useMemo(() => {
+    if (!isSpdMarchQuickTagOpen || !selectedSpdMarchMatrixCell || !spdMarchCategoryNominalData) {
+      return [];
+    }
+    const col = selectedSpdMarchMatrixCell.column;
+    const bty = selectedSpdMarchMatrixCell.battery;
+    if (col !== 'catC' && col !== 'exempted' && col !== 'over45') return [];
+    const existingSet = new Set(
+      spdMarchCategoryNominalData.items.map((i) => i.snkNo.trim().toLowerCase())
+    );
+    const q = spdMarchQuickTagSearch.trim().toLowerCase();
+    return sortBySeniority(
+      (personnelList || []).filter((p) => {
+        const norm = normalizeBattery(p.battery || '');
+        if (!SPD_MARCH_BATTERY_ORDER.includes(norm as SpdMarchBatteryKey)) return false;
+        if (bty !== 'All' && norm !== bty) return false;
+        const isCiv = p.status === 'Civilian' || p.rk === 'Civilian' || p.trade === 'Civilian';
+        const isEre = p.status === 'ERE' || p.outOfUnitCategory === 'ERE';
+        if (isCiv || isEre) return false;
+        const snk = (p.snkNo || p.id || '').trim().toLowerCase();
+        if (existingSet.has(snk)) return false;
+        if (!q) return true;
+        return `${p.snkNo} ${p.rk} ${p.trade} ${p.name} ${p.battery}`.toLowerCase().includes(q);
+      })
+    ).slice(0, 20);
+  }, [
+    isSpdMarchQuickTagOpen,
+    selectedSpdMarchMatrixCell,
+    spdMarchCategoryNominalData,
+    spdMarchQuickTagSearch,
+    personnelList,
+  ]);
 
   const spdMarchScopedPersonnel = useMemo(
     () =>
@@ -2729,7 +3218,20 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     setSelectedRetYear(null);
     setRetResultFilter('All');
     setActiveRetQuickAddBoardKey(null);
-    setSelectedSpdMarchYear((prevYr) => prevYr || spdMarchYears[0] || String(new Date().getFullYear()));
+    const defaultYr =
+      isSpdMarchModule(modId) && spdMarchStateByYear['2026']
+        ? '2026'
+        : spdMarchYears[0] || String(new Date().getFullYear());
+    setSelectedSpdMarchYear((prevYr) => prevYr || defaultYr);
+    if (!isGrenFiringModule(modId)) {
+      setSpdMarchViewMode('state');
+    }
+    setSelectedSpdMarchMatrixCell(null);
+    setSpdMarchNaBtyFilter('All');
+    setSpdMarchNaSearch('');
+    setSpdMarchCatSearch('');
+    setIsEditingSpdMarchMatrix(false);
+    setEditingSpdMarchNaId(null);
     setSpdMarchCountFilter('All');
     setBtyFilter('All');
     setActiveQuickAddDate(null);
@@ -2744,8 +3246,308 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     setIpftBoardFilter('');
     setSelectedRetYear(null);
     setSelectedSpdMarchYear(year);
+    setSelectedSpdMarchMatrixCell(null);
+    setSpdMarchNaBtyFilter('All');
+    setSpdMarchNaSearch('');
+    setSpdMarchCatSearch('');
+    setIsEditingSpdMarchMatrix(false);
+    setEditingSpdMarchNaId(null);
     setSpdMarchCountFilter('All');
     setSearchQuery('');
+  };
+
+  // ==================== OFFICIAL SPEED MARCH STATE HANDLERS ====================
+  const persistSpdMarchYearState = async (
+    nextState: SpdMarchYearStateSnapshot,
+    notifyMsg?: string
+  ) => {
+    const yr = nextState.year;
+    const updatedMap: Record<string, SpdMarchYearStateSnapshot> = {
+      ...spdMarchStateByYear,
+      [yr]: {
+        ...nextState,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    setSpdMarchStateByYear(updatedMap);
+    setIsSaving(true);
+    try {
+      const res = await saveSpdMarchStateToSupabase(updatedMap);
+      if (!res.success) {
+        showNotification(`Spd March স্টেট সংরক্ষণ ব্যর্থ: ${res.error || 'Supabase error'}`);
+        return false;
+      }
+      if (notifyMsg) showNotification(notifyMsg);
+      return true;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleStartEditSpdMarchMatrix = () => {
+    setDraftSpdMarchRows(activeSpdMarchState.rows.map((r) => ({ ...r })));
+    setDraftSpdMarchDate(activeSpdMarchState.date || `${activeSpdMarchState.year}-09-14`);
+    setIsEditingSpdMarchMatrix(true);
+  };
+
+  const handleUpdateDraftSpdMarchCell = (
+    battery: SpdMarchBatteryKey,
+    field: keyof Omit<SpdMarchBatteryRow, 'battery'>,
+    value: string
+  ) => {
+    setDraftSpdMarchRows((prev) =>
+      prev.map((row) => {
+        if (row.battery !== battery) return row;
+        if (field === 'rmk') return { ...row, rmk: value };
+        const parsed = Math.max(0, parseInt(value || '0', 10) || 0);
+        return { ...row, [field]: parsed };
+      })
+    );
+  };
+
+  const handleSaveSpdMarchMatrix = async () => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন সংরক্ষণ অনুমোদিত নয়।');
+      return;
+    }
+    const ok = await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        date: draftSpdMarchDate || activeSpdMarchState.date,
+        rows: draftSpdMarchRows,
+      },
+      `${activeSpdMarchState.title} (${formatSpdStateDateDDMMYYYY(draftSpdMarchDate)}) সংরক্ষণ হয়েছে।`
+    );
+    if (ok) setIsEditingSpdMarchMatrix(false);
+  };
+
+  const handleSyncSpdMarchMatrixFromLiveDb = async () => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন অনুমোদিত নয়।');
+      return;
+    }
+    const syncedRows = buildSpdMarchRowsFromLiveDatabase(
+      personnelList,
+      activeSpdMarchState.rows,
+      spdMarchRecordsInYear,
+      activeSpdMarchState.nonAttended,
+      activeSpdMarchState.catCSnkNos || [],
+      activeSpdMarchState.exemptedSnkNos || [],
+      activeSpdMarchState.over45SnkNos || []
+    );
+    if (isEditingSpdMarchMatrix) {
+      setDraftSpdMarchRows(syncedRows);
+      showNotification('Live Personnel ও তারিখ-ভিত্তিক রেকর্ড থেকে সংখ্যা গণনা হয়েছে — সংরক্ষণ করুন।');
+      return;
+    }
+    await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        rows: syncedRows,
+      },
+      `Live ডাটাবেজ থেকে ${activeSpdMarchState.title} আপডেট হয়েছে।`
+    );
+  };
+
+  const handleSpdMarchStateDateChange = async (newDate: string) => {
+    if (!newDate) return;
+    if (isEditingSpdMarchMatrix) {
+      setDraftSpdMarchDate(newDate);
+      return;
+    }
+    if (isGuest) return;
+    await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        date: newDate,
+      },
+      `Speed March তারিখ ${formatSpdStateDateDDMMYYYY(newDate)} সংরক্ষণ হয়েছে।`
+    );
+  };
+
+  const handleSelectSpdMarchMatrixCell = (
+    battery: SpdMarchBatteryKey | 'All',
+    column: SpdMarchMatrixColumnKey
+  ) => {
+    if (isEditingSpdMarchMatrix) return;
+    setSelectedSpdMarchMatrixCell({ battery, column });
+    if (column === 'notAtnd') {
+      setSpdMarchNaBtyFilter(battery);
+    }
+    setIsSpdMarchQuickTagOpen(false);
+    setSpdMarchQuickTagSearch('');
+    setTimeout(() => {
+      spdMarchNominalSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
+  };
+
+  const handleToggleSpdMarchCategoryTag = async (
+    field: 'catCSnkNos' | 'exemptedSnkNos' | 'over45SnkNos',
+    snkOrId: string,
+    labelName: string,
+    mode: 'add' | 'remove'
+  ) => {
+    if (isGuest) {
+      showNotification('গেস্ট মোডে পরিবর্তন অনুমোদিত নয়।');
+      return;
+    }
+    const clean = snkOrId.trim();
+    if (!clean) return;
+    const prevList = activeSpdMarchState[field] || [];
+    const nextList =
+      mode === 'add'
+        ? Array.from(new Set([...prevList, clean]))
+        : prevList.filter((item) => item.trim().toLowerCase() !== clean.toLowerCase());
+    const catName =
+      field === 'catCSnkNos'
+        ? 'CAT-C'
+        : field === 'exemptedSnkNos'
+        ? 'EXEMPTED'
+        : '45-OVER';
+    await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        [field]: nextList,
+      },
+      mode === 'add'
+        ? `${labelName} → ${catName} তালিকায় যুক্ত হয়েছে।`
+        : `${labelName} → ${catName} তালিকা থেকে বাদ দেওয়া হয়েছে।`
+    );
+  };
+
+  const handleOpenAddSpdMarchNaModal = () => {
+    setSpdMarchNaSoldierSearch('');
+    setSpdMarchNaFormSnkNo('');
+    setSpdMarchNaFormPersonnelId('');
+    setSpdMarchNaFormRankTradeBn('');
+    setSpdMarchNaFormNameBn('');
+    setSpdMarchNaFormBattery(spdMarchNaBtyFilter !== 'All' ? spdMarchNaBtyFilter : 'P Bty');
+    setSpdMarchNaFormReasonBn('');
+    setSpdMarchNaFormLocationBn('হাজির');
+    setSpdMarchNaFormRemarksBn('');
+    setIsSpdMarchNaModalOpen(true);
+  };
+
+  const handlePickPersonnelForSpdMarchNa = (p: Personnel) => {
+    const normBty = (normalizeBattery(p.battery) || 'P Bty') as SpdMarchBatteryKey;
+    const validBty: SpdMarchBatteryKey = SPD_MARCH_BATTERY_ORDER.includes(normBty)
+      ? normBty
+      : 'HQ Bty';
+    setSpdMarchNaFormPersonnelId(p.id);
+    setSpdMarchNaFormSnkNo(p.snkNo);
+    setSpdMarchNaFormRankTradeBn(buildRetBanglaRankTrade(p.rk, p.trade));
+    setSpdMarchNaFormNameBn(p.name);
+    setSpdMarchNaFormBattery(validBty);
+    setSpdMarchNaFormLocationBn(inferRetBanglaLocation(p));
+  };
+
+  const handleSaveNewSpdMarchNa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isGuest) return;
+    if (!spdMarchNaFormRankTradeBn.trim() || !spdMarchNaFormNameBn.trim()) {
+      showNotification('পদবী ও নাম লিখুন!');
+      return;
+    }
+    const maxOrder = activeSpdMarchState.nonAttended.reduce(
+      (m, item) => Math.max(m, item.serialOrder || 0),
+      0
+    );
+    const newEntry: SpdMarchNonAttendedEntry = {
+      id: `spd-na-${activeSpdMarchState.year}-${Date.now()}`,
+      serialOrder: maxOrder + 1,
+      personnelId: spdMarchNaFormPersonnelId || undefined,
+      snkNo: spdMarchNaFormSnkNo || undefined,
+      rankTradeBn: spdMarchNaFormRankTradeBn.trim(),
+      nameBn: spdMarchNaFormNameBn.trim(),
+      battery: spdMarchNaFormBattery,
+      reasonBn: spdMarchNaFormReasonBn.trim(),
+      locationBn: spdMarchNaFormLocationBn.trim() || 'হাজির',
+      remarksBn: spdMarchNaFormRemarksBn.trim(),
+      isBold: false,
+    };
+    const nextRows = activeSpdMarchState.rows.map((row) =>
+      row.battery === newEntry.battery
+        ? { ...row, atnd: Math.max(0, (Number(row.atnd) || 0) - 1) }
+        : row
+    );
+    const ok = await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        rows: nextRows,
+        nonAttended: [...activeSpdMarchState.nonAttended, newEntry],
+      },
+      `"${newEntry.nameBn}" স্প্রীড মার্চ অনুপস্থিত তালিকায় যুক্ত হয়েছে।`
+    );
+    if (ok) setIsSpdMarchNaModalOpen(false);
+  };
+
+  const handleStartInlineEditSpdMarchNa = (entry: SpdMarchNonAttendedEntry) => {
+    setEditingSpdMarchNaId(entry.id);
+    setInlineSpdMarchNaRankTrade(entry.rankTradeBn);
+    setInlineSpdMarchNaName(entry.nameBn);
+    setInlineSpdMarchNaBattery(entry.battery);
+    setInlineSpdMarchNaReason(entry.reasonBn || '');
+    setInlineSpdMarchNaLocation(entry.locationBn || 'হাজির');
+    setInlineSpdMarchNaRemarks(entry.remarksBn || '');
+  };
+
+  const handleSaveInlineSpdMarchNa = async (entryId: string) => {
+    if (isGuest) return;
+    const nextList = activeSpdMarchState.nonAttended.map((item) =>
+      item.id === entryId
+        ? {
+            ...item,
+            rankTradeBn: inlineSpdMarchNaRankTrade.trim() || item.rankTradeBn,
+            nameBn: inlineSpdMarchNaName.trim() || item.nameBn,
+            battery: inlineSpdMarchNaBattery,
+            reasonBn: inlineSpdMarchNaReason.trim(),
+            locationBn: inlineSpdMarchNaLocation.trim() || 'হাজির',
+            remarksBn: inlineSpdMarchNaRemarks.trim(),
+          }
+        : item
+    );
+    const ok = await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        nonAttended: nextList,
+      },
+      'তথ্য আপডেট হয়েছে।'
+    );
+    if (ok) setEditingSpdMarchNaId(null);
+  };
+
+  const handleDeleteSpdMarchNaEntry = async (entry: SpdMarchNonAttendedEntry) => {
+    if (isGuest) return;
+    const nextList = activeSpdMarchState.nonAttended
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        nonAttended: nextList,
+      },
+      `"${entry.nameBn}" তালিকা থেকে বাদ দেওয়া হয়েছে।`
+    );
+  };
+
+  const handleMarkSpdMarchNaAttended = async (entry: SpdMarchNonAttendedEntry) => {
+    if (isGuest) return;
+    const nextNaList = activeSpdMarchState.nonAttended
+      .filter((item) => item.id !== entry.id)
+      .map((item, idx) => ({ ...item, serialOrder: idx + 1 }));
+    const nextRows = activeSpdMarchState.rows.map((row) =>
+      row.battery === entry.battery
+        ? { ...row, atnd: (Number(row.atnd) || 0) + 1 }
+        : row
+    );
+    await persistSpdMarchYearState(
+      {
+        ...activeSpdMarchState,
+        rows: nextRows,
+        nonAttended: nextNaList,
+      },
+      `${entry.nameBn} → স্প্রীড মার্চে অংশগ্রহণকারী (ATND +1) হিসেবে আপডেট হয়েছে।`
+    );
   };
 
   const handleSelectIpftModule = () => {
@@ -3840,6 +4642,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     setInlineEditScore(rec.scoreDetails || '');
     setInlineEditDate(rec.date || new Date().toISOString().slice(0, 10));
     setInlineEditLocation(rec.location || '');
+    setInlineEditRemarks(rec.remarks || '');
   };
 
   const cancelInlineEditRecord = () => {
@@ -3887,6 +4690,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           : inlineEditScore.trim() || (isGrenForm ? 'Live Fired' : isSpdForm ? 'Completed' : 'Standard Completed'),
       date: cleanDate,
       location: rec.module === 'RET' ? '' : inlineEditLocation.trim(),
+      remarks: inlineEditRemarks.trim(),
       status: computedStatus,
       biannual: rec.module === 'IPFT' ? inferIpftBiannual({ ...rec, date: cleanDate }) : rec.biannual,
       boardName: cleanBoardName,
@@ -3906,6 +4710,37 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleQuickSaveTrgRecordRemarks = async (rec: TrgRecord, nextRemarks: string) => {
+    if (isGuest) return;
+    const isBoardMod = rec.module === 'IPFT' || rec.module === 'RET';
+    const updatedRecord: TrgRecord = {
+      ...rec,
+      remarks: nextRemarks,
+      biannual: rec.module === 'IPFT' ? inferIpftBiannual(rec) : rec.biannual,
+      boardName: isBoardMod ? inferIpftBoardName(rec) : rec.boardName,
+    };
+    const res = await upsertTrgStateToSupabase(updatedRecord);
+    if (!res.success) {
+      if (res.tableMissing) setTableMissing(true);
+      showNotification(`মন্তব্য সংরক্ষণ ব্যর্থ: ${res.error || 'Supabase error'}`);
+      return;
+    }
+    setRecords((prev) => prev.map((r) => (r.id === rec.id ? updatedRecord : r)));
+    showNotification(`${rec.name}-এর মন্তব্য সংরক্ষণ করা হয়েছে।`);
+  };
+
+  const handleQuickSavePersonTrgRemarks = async (
+    person: Personnel | undefined,
+    nextRemarks: string
+  ) => {
+    if (isGuest || !person) return;
+    await updatePersonnel(person.id, {
+      remarks: nextRemarks,
+      rmk: nextRemarks,
+    });
+    showNotification(`${person.name}-এর মন্তব্য সংরক্ষণ করা হয়েছে।`);
   };
 
   const handleIpftResultSelect = (resType: IpftResultType) => {
@@ -4216,6 +5051,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                 <th className="py-2.5 px-3">ব্যাটারী</th>
                 <th className="py-2.5 px-3">অবস্থা</th>
                 <th className="py-2.5 px-3">উপস্থিতি</th>
+                <th className="py-2.5 px-3">মন্তব্য (Remarks)</th>
                 <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
               </tr>
             </thead>
@@ -4274,6 +5110,16 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       }`}>
                         0 বার
                       </span>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <InlineRemarksCell
+                        value={person.remarks || person.rmk || ''}
+                        onSave={(val) => handleQuickSavePersonTrgRemarks(person, val)}
+                        isLight={isLight}
+                        readOnly={isGuest}
+                        placeholder="+ মন্তব্য"
+                        minWidthClass="w-32 sm:w-40"
+                      />
                     </td>
                     <td className="py-2.5 px-3 text-right">
                       {!isGuest && (
@@ -4356,6 +5202,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                   <th className="py-2.5 px-3">ব্যাটারী</th>
                   <th className="py-2.5 px-3">অবস্থা ({selectedSpdMarchYear})</th>
                   <th className="py-2.5 px-3 text-center">এই বছরে সম্পন্ন</th>
+                  <th className="py-2.5 px-3">মন্তব্য (Remarks)</th>
                   <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                 </tr>
               </thead>
@@ -4416,6 +5263,16 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                         }`}>
                           ০ বার
                         </span>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <InlineRemarksCell
+                          value={person.remarks || person.rmk || ''}
+                          onSave={(val) => handleQuickSavePersonTrgRemarks(person, val)}
+                          isLight={isLight}
+                          readOnly={isGuest}
+                          placeholder="+ মন্তব্য"
+                          minWidthClass="w-32 sm:w-40"
+                        />
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         {!isGuest && (
@@ -4511,6 +5368,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                   <th className="py-2.5 px-3">তারিখ ও স্থান</th>
                 </>
               )}
+              <th className="py-2.5 px-3">মন্তব্য (Remarks)</th>
               <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
             </tr>
           </thead>
@@ -4724,6 +5582,22 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       </>
                     )}
 
+                    <td className="py-1.5 px-2">
+                      <input
+                        type="text"
+                        value={inlineEditRemarks}
+                        onChange={(e) => setInlineEditRemarks(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveInlineEditRecord(item);
+                          if (e.key === 'Escape') cancelInlineEditRecord();
+                        }}
+                        placeholder="মন্তব্য..."
+                        className={`w-full min-w-[120px] border rounded px-2 py-1 text-xs focus:outline-none ${
+                          isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-slate-700 text-white'
+                        }`}
+                      />
+                    </td>
+
                     <td className="py-1.5 px-3 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1">
                         <button
@@ -4932,6 +5806,17 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       </td>
                     </>
                   )}
+
+                  <td className="py-2.5 px-3">
+                    <InlineRemarksCell
+                      value={item.remarks || ''}
+                      onSave={(val) => handleQuickSaveTrgRecordRemarks(item, val)}
+                      isLight={isLight}
+                      readOnly={isGuest}
+                      placeholder="+ মন্তব্য"
+                      minWidthClass="w-32 sm:w-40"
+                    />
+                  </td>
 
                   <td className="py-2.5 px-3 text-right">
                     <div className="flex items-center justify-end gap-1">
@@ -5179,7 +6064,14 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           ? 'bg-white text-slate-700 border-slate-200'
                           : 'bg-slate-900 text-slate-300 border-slate-800'
                       }`}>
-                        {moduleCounts[m.id] || 0} বার
+                        {isGren
+                          ? `${moduleCounts[m.id] || 0} বার`
+                          : `${Math.max(
+                              moduleCounts[m.id] || 0,
+                              computeSpdMarchTotalRow(
+                                (spdMarchStateByYear['2026'] || INITIAL_SPD_MARCH_STATE_2026).rows
+                              ).atnd
+                            )} জন`}
                       </span>
                       <ChevronRight
                         className={`w-3.5 h-3.5 transition-transform ${
@@ -6422,6 +7314,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
                                 <th className="py-2.5 px-3 text-center">অবস্থান / বিবরণ</th>
                                 <th className="py-2.5 px-3 text-center">ক্যাটাগরী</th>
+                                <th className="py-2.5 px-3">মন্তব্য (Remarks)</th>
                                 {!isGuest &&
                                   (selectedIpftMatrixCell.column === 'catC' ||
                                     selectedIpftMatrixCell.column === 'over45') && (
@@ -6439,8 +7332,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       !isGuest &&
                                       (selectedIpftMatrixCell.column === 'catC' ||
                                         selectedIpftMatrixCell.column === 'over45')
-                                        ? 8
-                                        : 7
+                                        ? 9
+                                        : 8
                                     }
                                     className={`py-10 text-center text-xs ${
                                       isLight ? 'text-slate-500' : 'text-slate-400'
@@ -6512,6 +7405,20 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       }`}>
                                         {item.categoryLabel}
                                       </span>
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      <InlineRemarksCell
+                                        value={
+                                          item.person
+                                            ? item.person.remarks || item.person.rmk || item.remarks || ''
+                                            : item.remarks || ''
+                                        }
+                                        onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val)}
+                                        isLight={isLight}
+                                        readOnly={isGuest || !item.person}
+                                        placeholder="+ মন্তব্য"
+                                        minWidthClass="w-32 sm:w-40"
+                                      />
                                     </td>
                                     {!isGuest &&
                                       (selectedIpftMatrixCell.column === 'catC' ||
@@ -6829,9 +7736,26 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                             )}
                                           </td>
                                           <td className="py-2 px-2.5 text-center">
-                                            {entry.remarksBn || (
-                                              <span className="text-slate-400">—</span>
-                                            )}
+                                            <InlineRemarksCell
+                                              value={entry.remarksBn || ''}
+                                              onSave={async (val) => {
+                                                const nextList = activeIpftState.failedList.map((f) =>
+                                                  f.id === entry.id ? { ...f, remarksBn: val } : f
+                                                );
+                                                await persistIpftBiannualState(
+                                                  {
+                                                    ...activeIpftState,
+                                                    failedList: nextList,
+                                                  },
+                                                  'মন্তব্য সংরক্ষণ করা হয়েছে।'
+                                                );
+                                              }}
+                                              isLight={isLight}
+                                              readOnly={isGuest}
+                                              placeholder="+ মন্তব্য"
+                                              align="center"
+                                              minWidthClass="w-28 sm:w-36"
+                                            />
                                           </td>
                                           {!isGuest && (
                                             <td className="py-2 px-2.5 text-right whitespace-nowrap">
@@ -7114,18 +8038,27 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                           <td className="py-2 px-3 text-center whitespace-nowrap">
                                             {getIpftBanglaBattery(entry.battery)}
                                           </td>
-                                          <td className="py-2 px-3 text-center whitespace-nowrap">
-                                            <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
-                                              entry.remarksBn === 'হাজির'
-                                                ? isLight
-                                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                                  : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
-                                                : isLight
-                                                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                                : 'bg-amber-500/10 text-amber-300 border-amber-500/25'
-                                            }`}>
-                                              {entry.remarksBn || '—'}
-                                            </span>
+                                          <td className="py-2 px-3 text-center">
+                                            <InlineRemarksCell
+                                              value={entry.remarksBn || ''}
+                                              onSave={async (val) => {
+                                                const nextList = activeIpftState.nonAttended.map((na) =>
+                                                  na.id === entry.id ? { ...na, remarksBn: val } : na
+                                                );
+                                                await persistIpftBiannualState(
+                                                  {
+                                                    ...activeIpftState,
+                                                    nonAttended: nextList,
+                                                  },
+                                                  'মন্তব্য সংরক্ষণ করা হয়েছে।'
+                                                );
+                                              }}
+                                              isLight={isLight}
+                                              readOnly={isGuest}
+                                              placeholder="+ মন্তব্য"
+                                              align="center"
+                                              minWidthClass="w-28 sm:w-36"
+                                            />
                                           </td>
                                           {!isGuest && (
                                             <td className="py-2 px-3 text-right whitespace-nowrap">
@@ -7299,12 +8232,17 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
             </div>
             )
           ) : isSpdMarchSelected ? (
-            /* ==================== SPD MARCH RIGHT PANEL (Year-wise + 0/1/2/3/4 Times Filters) ==================== */
+            /* ==================== SPD MARCH (OFFICIAL STATE MATRIX + NON-ATTENDED LIST + DATE GROUPS) & GREN FIRING RIGHT PANEL ==================== */
             (() => {
               const activeModCfg = getModuleConfig(selectedModule!);
+              const isGrenMod = isGrenFiringModule(selectedModule);
+              const showOfficialSpdState = !isGrenMod && spdMarchViewMode === 'state';
+              const showFifthSummaryCol =
+                isEditingSpdMarchMatrix || activeSpdMarchTotalRow.summary5th > 0;
+
               return (
                 <div className="space-y-3">
-                  {/* Header, Year Switcher & 5-Count Summary Grid */}
+                  {/* Top Header Card */}
                   <div className={`border rounded-xl p-4 space-y-3 ${
                     isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-900 border-slate-800'
                   }`}>
@@ -7314,27 +8252,150 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h2 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                            {activeModCfg.label} — {selectedSpdMarchYear}
+                            {showOfficialSpdState
+                              ? activeSpdMarchState.title
+                              : `${activeModCfg.label} — ${selectedSpdMarchYear}`}
                           </h2>
-                          <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
-                            isLight
-                              ? 'bg-sky-100 text-sky-900 border-sky-300'
-                              : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                          }`}>
-                            {spdMarchFilterCounts.totalDoneSoldiers} জন সম্পন্ন · {spdMarchFilterCounts.totalMarchesInYear} বার
-                          </span>
+                          {showOfficialSpdState ? (
+                            <>
+                              <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
+                                isLight
+                                  ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                  : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                              }`}>
+                                DATE: {formatSpdStateDateDDMMYYYY(isEditingSpdMarchMatrix ? draftSpdMarchDate : activeSpdMarchState.date)}
+                              </span>
+                              <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
+                                isLight
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              }`}>
+                                {activeSpdMarchTotalRow.atnd}/{activeSpdMarchTotalRow.present} অংশগ্রহণ · {activeSpdMarchState.nonAttended.length} অনুপস্থিত
+                              </span>
+                            </>
+                          ) : (
+                            <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
+                              isLight
+                                ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                            }`}>
+                              {spdMarchFilterCounts.totalDoneSoldiers} জন সম্পন্ন · {spdMarchFilterCounts.totalMarchesInYear} বার
+                            </span>
+                          )}
                         </div>
                         <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          {selectedSpdMarchYear} সালে প্রতিটি সৈনিক কতবার {activeModCfg.label} সম্পন্ন করেছে তার বাৎসরিক হিসাব
+                          {showOfficialSpdState
+                            ? `১০ মিডিয়াম রেজিমেন্ট আর্টিলারি — ব্যাটারীভিত্তিক স্প্রীড মার্চ স্টেট ও অংশগ্রহণ না করা পার্টির নামীয় তালিকা`
+                            : `${selectedSpdMarchYear} সালে প্রতিটি সৈনিক কতবার ${activeModCfg.label} সম্পন্ন করেছে তার বাৎসরিক হিসাব`}
                         </p>
                       </div>
+
+                      {!isGrenMod && (
+                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                          <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs ${
+                            isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
+                          }`}>
+                            <button
+                              type="button"
+                              onClick={() => setSpdMarchViewMode('state')}
+                              className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
+                                spdMarchViewMode === 'state'
+                                  ? 'bg-sky-600 text-white shadow-xs'
+                                  : isLight
+                                  ? 'text-slate-600 hover:text-slate-900'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              Spd March State শিট
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSpdMarchViewMode('groups')}
+                              className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
+                                spdMarchViewMode === 'groups'
+                                  ? 'bg-sky-600 text-white shadow-xs'
+                                  : isLight
+                                  ? 'text-slate-600 hover:text-slate-900'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              তারিখ ভিত্তিক ({spdMarchRecordsInYear.length})
+                            </button>
+                          </div>
+
+                          {spdMarchViewMode === 'state' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isDownloadingSpdMarchPdf}
+                                onClick={async () => {
+                                  if (isDownloadingSpdMarchPdf) return;
+                                  setIsDownloadingSpdMarchPdf(true);
+                                  try {
+                                    await downloadSpdMarchStatePdf(
+                                      isEditingSpdMarchMatrix
+                                        ? { ...activeSpdMarchState, date: draftSpdMarchDate, rows: draftSpdMarchRows }
+                                        : activeSpdMarchState
+                                    );
+                                    showNotification('Speed March স্টেট PDF ডাউনলোড সম্পন্ন হয়েছে।');
+                                  } catch (err) {
+                                    console.error('Speed March PDF download failed:', err);
+                                    showNotification('PDF ডাউনলোড ব্যর্থ হয়েছে।');
+                                  } finally {
+                                    setIsDownloadingSpdMarchPdf(false);
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>{isDownloadingSpdMarchPdf ? 'তৈরি হচ্ছে...' : 'PDF ডাউনলোড'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  try {
+                                    downloadSpdMarchStateExcel(
+                                      isEditingSpdMarchMatrix
+                                        ? { ...activeSpdMarchState, date: draftSpdMarchDate, rows: draftSpdMarchRows }
+                                        : activeSpdMarchState
+                                    );
+                                    showNotification('Speed March স্টেট Excel ডাউনলোড সম্পন্ন হয়েছে।');
+                                  } catch (err) {
+                                    console.error('Speed March Excel download failed:', err);
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5" />
+                                <span>Excel</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setIsSpdMarchPrintOpen(true)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                                title="অফিসিয়াল A4 প্রিভিউ ও প্রিন্ট"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>প্রিভিউ / প্রিন্ট</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    {/* Year Switcher Row (Bochor wise alada) */}
+                    {/* Year Switcher Row */}
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {spdMarchYears.map((yr) => {
                         const isSel = selectedSpdMarchYear === yr;
-                        const yrEntries = spdMarchTreeCounts.byYearEntries[yr] || 0;
+                        const yrBadgeCount = !isGrenMod
+                          ? Math.max(
+                              spdMarchTreeCounts.byYearEntries[yr] || 0,
+                              spdMarchStateByYear[yr]
+                                ? computeSpdMarchTotalRow(spdMarchStateByYear[yr].rows).atnd
+                                : 0
+                            )
+                          : spdMarchTreeCounts.byYearEntries[yr] || 0;
                         return (
                           <button
                             key={yr}
@@ -7352,558 +8413,1774 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                             <span className={`text-[10px] ${
                               isSel ? 'text-sky-100' : isLight ? 'text-slate-500' : 'text-slate-400'
                             }`}>
-                              ({yrEntries})
+                              ({yrBadgeCount})
                             </span>
                           </button>
                         );
                       })}
                     </div>
 
-                    {/* 5 Clickable Frequency Summary Boxes */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      {(
-                        [
-                          {
-                            key: '0' as SpdMarchCountFilter,
-                            label: 'এখনো করেনি (০ বার)',
-                            val: spdMarchFilterCounts.zero,
-                            activeCls: 'border-amber-500 bg-amber-500/15 text-amber-400',
-                            baseCls: isLight
-                              ? 'bg-slate-50 border-slate-200 text-amber-700 hover:border-amber-400'
-                              : 'bg-slate-950/70 border-slate-800 text-amber-400 hover:border-amber-500/40',
-                          },
-                          {
-                            key: '1' as SpdMarchCountFilter,
-                            label: 'একবার (১ বার)',
-                            val: spdMarchFilterCounts.one,
-                            activeCls: 'border-sky-500 bg-sky-500/15 text-sky-400',
-                            baseCls: isLight
-                              ? 'bg-slate-50 border-slate-200 text-sky-700 hover:border-sky-400'
-                              : 'bg-slate-950/70 border-slate-800 text-sky-400 hover:border-sky-500/40',
-                          },
-                          {
-                            key: '2' as SpdMarchCountFilter,
-                            label: 'দুইবার (২ বার)',
-                            val: spdMarchFilterCounts.two,
-                            activeCls: 'border-emerald-500 bg-emerald-500/15 text-emerald-400',
-                            baseCls: isLight
-                              ? 'bg-slate-50 border-slate-200 text-emerald-700 hover:border-emerald-400'
-                              : 'bg-slate-950/70 border-slate-800 text-emerald-400 hover:border-emerald-500/40',
-                          },
-                          {
-                            key: '3' as SpdMarchCountFilter,
-                            label: 'তিনবার (৩ বার)',
-                            val: spdMarchFilterCounts.three,
-                            activeCls: 'border-violet-500 bg-violet-500/15 text-violet-400',
-                            baseCls: isLight
-                              ? 'bg-slate-50 border-slate-200 text-violet-700 hover:border-violet-400'
-                              : 'bg-slate-950/70 border-slate-800 text-violet-400 hover:border-violet-500/40',
-                          },
-                          {
-                            key: '4' as SpdMarchCountFilter,
-                            label: 'চারবার (৪+ বার)',
-                            val: spdMarchFilterCounts.four,
-                            activeCls: 'border-rose-500 bg-rose-500/15 text-rose-400',
-                            baseCls: isLight
-                              ? 'bg-slate-50 border-slate-200 text-rose-700 hover:border-rose-400'
-                              : 'bg-slate-950/70 border-slate-800 text-rose-400 hover:border-rose-500/40',
-                          },
-                        ]
-                      ).map((box) => {
-                        const isActive = spdMarchCountFilter === box.key;
-                        return (
-                          <button
-                            key={box.key}
-                            type="button"
-                            onClick={() => setSpdMarchCountFilter(isActive ? 'All' : box.key)}
-                            className={`rounded-lg border p-2.5 text-left transition-all cursor-pointer ${
-                              isActive ? box.activeCls : box.baseCls
-                            }`}
-                          >
-                            <div className="text-lg font-bold font-mono tabular-nums leading-none">
-                              {box.val} <span className="text-xs font-normal">জন</span>
-                            </div>
-                            <div className={`text-[10px] font-medium mt-1 ${
-                              isLight ? 'text-slate-600' : 'text-slate-400'
-                            }`}>
-                              {box.label}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Filter Bar + New Group Button inside Spd March Right Panel */}
-                  <div className={`flex flex-col gap-3 border p-3 rounded-xl ${
-                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
-                  }`}>
-                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs ${
-                          isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
-                        }`}>
-                          {(['All', 'HQ Bty', 'P Bty', 'Q Bty', 'R Bty', 'EME'] as const).map((b) => (
-                            <button
-                              key={b}
-                              type="button"
-                              onClick={() => setBtyFilter(b)}
-                              className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
-                                btyFilter === b
-                                  ? 'bg-sky-600 text-white font-semibold shadow-xs'
-                                  : isLight
-                                  ? 'text-slate-600 hover:text-slate-900'
-                                  : 'text-slate-400 hover:text-slate-200'
-                              }`}
-                            >
-                              {b === 'All' ? 'সব' : b.replace(' Bty', '')}
-                            </button>
-                          ))}
-                        </div>
-
-                        {!isGuest && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNewSpdDateInput(getDefaultDateForSpdMarchYear(selectedSpdMarchYear));
-                              setIsSpdGroupModalOpen(true);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>নতুন গ্রুপ তৈরি</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="relative">
-                        <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
-                          isLight ? 'text-slate-400' : 'text-slate-500'
-                        }`} />
-                        <input
-                          type="text"
-                          placeholder="সেনা নং বা নাম লিখুন..."
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                          className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-sky-500 w-full xl:w-52 ${
-                            isLight
-                              ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
-                              : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
-                          }`}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {spdMarchCountFilter === '0' ? (
-                    /* 0-count personnel view with 1-click quick add */
-                    <div className={`border rounded-xl overflow-hidden shadow-sm ${
-                      isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
-                    }`}>
-                      {renderRecordsTable()}
-                    </div>
-                  ) : (
-                    /* Date-wise Groups inside Selected Spd March Year */
-                    <div className="space-y-3">
-                      {isLoading ? (
-                        <div className={`border rounded-xl py-12 text-center text-xs ${
-                          isLight ? 'bg-white border-slate-200 text-slate-500' : 'bg-slate-900 border-slate-800 text-slate-400'
-                        }`}>
-                          Supabase থেকে প্রশিক্ষণ রেকর্ড লোড হচ্ছে...
-                        </div>
-                      ) : spdMarchDateGroups.length === 0 ? (
-                        <div className={`border rounded-xl py-12 px-4 text-center text-xs space-y-2 ${
-                          isLight ? 'bg-white border-slate-200 text-slate-500' : 'bg-slate-900 border-slate-800 text-slate-400'
-                        }`}>
-                          <p className="font-medium">
-                            {spdMarchCountFilter === 'All'
-                              ? `${selectedSpdMarchYear} সালে এখনো কোনো তারিখ গ্রুপ বা রেকর্ড পাওয়া যায়নি।`
-                              : `${selectedSpdMarchYear} সালে নির্ধারিত ফিল্টার অনুযায়ী কোনো সৈনিক পাওয়া যায়নি।`}
-                          </p>
-                          {!isGuest && spdMarchCountFilter === 'All' && (
-                            <p className="text-[11px] opacity-80">
-                              উপরের &ldquo;নতুন গ্রুপ তৈরি&rdquo; বাটনে ক্লিক করে তারিখ ভিত্তিক গ্রুপ তৈরি করুন এবং নিচে সৈনিক যুক্ত করুন।
-                            </p>
-                          )}
-                        </div>
-                      ) : (
-                        spdMarchDateGroups.map((group) => {
-                          const isCollapsed = Boolean(collapsedSpdDates[group.date]);
-                          const isQuickOpen = activeQuickAddDate === group.date;
-
+                    {/* 5 Clickable Frequency Summary Boxes (Shown in Gren Firing & Spd March 'groups' tab) */}
+                    {!showOfficialSpdState && (
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {(
+                          [
+                            {
+                              key: '0' as SpdMarchCountFilter,
+                              label: 'এখনো করেনি (০ বার)',
+                              val: spdMarchFilterCounts.zero,
+                              activeCls: 'border-amber-500 bg-amber-500/15 text-amber-400',
+                              baseCls: isLight
+                                ? 'bg-slate-50 border-slate-200 text-amber-700 hover:border-amber-400'
+                                : 'bg-slate-950/70 border-slate-800 text-amber-400 hover:border-amber-500/40',
+                            },
+                            {
+                              key: '1' as SpdMarchCountFilter,
+                              label: 'একবার (১ বার)',
+                              val: spdMarchFilterCounts.one,
+                              activeCls: 'border-sky-500 bg-sky-500/15 text-sky-400',
+                              baseCls: isLight
+                                ? 'bg-slate-50 border-slate-200 text-sky-700 hover:border-sky-400'
+                                : 'bg-slate-950/70 border-slate-800 text-sky-400 hover:border-sky-500/40',
+                            },
+                            {
+                              key: '2' as SpdMarchCountFilter,
+                              label: 'দুইবার (২ বার)',
+                              val: spdMarchFilterCounts.two,
+                              activeCls: 'border-emerald-500 bg-emerald-500/15 text-emerald-400',
+                              baseCls: isLight
+                                ? 'bg-slate-50 border-slate-200 text-emerald-700 hover:border-emerald-400'
+                                : 'bg-slate-950/70 border-slate-800 text-emerald-400 hover:border-emerald-500/40',
+                            },
+                            {
+                              key: '3' as SpdMarchCountFilter,
+                              label: 'তিনবার (৩ বার)',
+                              val: spdMarchFilterCounts.three,
+                              activeCls: 'border-violet-500 bg-violet-500/15 text-violet-400',
+                              baseCls: isLight
+                                ? 'bg-slate-50 border-slate-200 text-violet-700 hover:border-violet-400'
+                                : 'bg-slate-950/70 border-slate-800 text-violet-400 hover:border-violet-500/40',
+                            },
+                            {
+                              key: '4' as SpdMarchCountFilter,
+                              label: 'চারবার (৪+ বার)',
+                              val: spdMarchFilterCounts.four,
+                              activeCls: 'border-rose-500 bg-rose-500/15 text-rose-400',
+                              baseCls: isLight
+                                ? 'bg-slate-50 border-slate-200 text-rose-700 hover:border-rose-400'
+                                : 'bg-slate-950/70 border-slate-800 text-rose-400 hover:border-rose-500/40',
+                            },
+                          ]
+                        ).map((box) => {
+                          const isActive = spdMarchCountFilter === box.key;
                           return (
-                            <div
-                              key={group.date}
-                              className={`border rounded-xl overflow-hidden shadow-sm ${
-                                isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                            <button
+                              key={box.key}
+                              type="button"
+                              onClick={() => setSpdMarchCountFilter(isActive ? 'All' : box.key)}
+                              className={`rounded-lg border p-2.5 text-left transition-all cursor-pointer ${
+                                isActive ? box.activeCls : box.baseCls
                               }`}
                             >
-                              {/* Date Group Header */}
-                              <div className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b ${
-                                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
+                              <div className="text-lg font-bold font-mono tabular-nums leading-none">
+                                {box.val} <span className="text-xs font-normal">জন</span>
+                              </div>
+                              <div className={`text-[10px] font-medium mt-1 ${
+                                isLight ? 'text-slate-600' : 'text-slate-400'
                               }`}>
+                                {box.label}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {showOfficialSpdState ? (
+                    <div className="space-y-3">
+                      {/* 1. OFFICIAL SPEED MARCH 18-COLUMN BATTERY MATRIX TABLE */}
+                      <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                      }`}>
+                        <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b ${
+                          isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
+                        }`}>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className={`text-xs font-bold tracking-wide ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                              {activeSpdMarchState.title}
+                            </span>
+                            <span className={`text-[11px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                              তারিখ:
+                            </span>
+                            <input
+                              type="date"
+                              disabled={isGuest}
+                              value={isEditingSpdMarchMatrix ? draftSpdMarchDate : activeSpdMarchState.date}
+                              onChange={(e) => handleSpdMarchStateDateChange(e.target.value)}
+                              className={`px-2 py-1 rounded border text-[11px] font-mono focus:outline-none focus:border-sky-500 ${
+                                isLight
+                                  ? 'bg-white border-slate-300 text-slate-800'
+                                  : 'bg-slate-900 border-slate-700 text-slate-200'
+                              }`}
+                            />
+                          </div>
+
+                          {!isGuest && (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={handleSyncSpdMarchMatrixFromLiveDb}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                  isLight
+                                    ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                                }`}
+                                title="মাস্টার পার্সোনেল ও স্প্রীড মার্চ রেকর্ড থেকে সংখ্যা গণনা করুন"
+                              >
+                                <RefreshCw className="w-3 h-3 text-cyan-500" />
+                                <span>Live DB Sync</span>
+                              </button>
+
+                              {isEditingSpdMarchMatrix ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsEditingSpdMarchMatrix(false)}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                      isLight
+                                        ? 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    বাতিল
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={handleSaveSpdMarchMatrix}
+                                    className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    <span>সংরক্ষণ</span>
+                                  </button>
+                                </>
+                              ) : (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setCollapsedSpdDates((prev) => ({
-                                      ...prev,
-                                      [group.date]: !prev[group.date],
-                                    }))
-                                  }
-                                  className="flex items-center gap-2 text-left cursor-pointer"
-                                >
-                                  {isCollapsed ? (
-                                    <ChevronRight className={`w-4 h-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
-                                  ) : (
-                                    <ChevronDown className={`w-4 h-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
-                                  )}
-                                  <Calendar className="w-4 h-4 text-sky-500 shrink-0" />
-                                  <span className={`text-sm font-bold tracking-tight ${
-                                    isLight ? 'text-slate-900' : 'text-white'
-                                  }`}>
-                                    {formatSpdDateLabel(group.date)}
-                                  </span>
-                                  <span className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
+                                  onClick={handleStartEditSpdMarchMatrix}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer ${
                                     isLight
-                                      ? 'bg-sky-50 text-sky-800 border-sky-200'
-                                      : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                                  }`}>
-                                    {group.records.length} জন
-                                  </span>
+                                      ? 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300'
+                                      : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/30'
+                                  }`}
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>সংখ্যা এডিট</span>
                                 </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
 
-                                {!isGuest && (
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (isQuickOpen) {
-                                          setActiveQuickAddDate(null);
-                                          setQuickAddSearch('');
-                                        } else {
-                                          setCollapsedSpdDates((prev) => ({ ...prev, [group.date]: false }));
-                                          setActiveQuickAddDate(group.date);
-                                          setQuickAddSearch('');
-                                        }
-                                      }}
-                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                                        isQuickOpen
-                                          ? isLight
-                                            ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
-                                            : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                                      }`}
-                                    >
-                                      {isQuickOpen ? (
-                                        <>
-                                          <X className="w-3 h-3" />
-                                          <span>বন্ধ করুন</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Plus className="w-3 h-3" />
-                                          <span>সৈনিক যুক্ত করুন</span>
-                                        </>
-                                      )}
-                                    </button>
+                        {!isEditingSpdMarchMatrix && (
+                          <div className={`px-4 py-1.5 border-b text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                            isLight
+                              ? 'bg-sky-50/60 border-slate-200 text-sky-900'
+                              : 'bg-sky-500/5 border-slate-800 text-sky-300/90'
+                          }`}>
+                            <span>
+                              যেকোনো সংখ্যা বক্সে ক্লিক করলে নিচে সেই ক্যাটাগরীর নমিনাল তালিকা দেখাবে।
+                            </span>
+                            {selectedSpdMarchMatrixCell !== null && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSpdMarchMatrixCell(null);
+                                  setSpdMarchNaBtyFilter('All');
+                                }}
+                                className={`px-2 py-0.5 rounded font-semibold border cursor-pointer transition-colors ${
+                                  isLight
+                                    ? 'bg-white border-sky-300 text-sky-800 hover:bg-sky-100'
+                                    : 'bg-slate-900 border-sky-500/40 text-sky-300 hover:bg-sky-500/20'
+                                }`}
+                              >
+                                অনুপস্থিত তালিকা (NOT ATND) দেখুন
+                              </button>
+                            )}
+                          </div>
+                        )}
 
-                                    {group.records.length === 0 && (
+                        {/* 18-Column Interactive Battery Matrix (with grouped SUMMARY header) */}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-center text-xs border-collapse">
+                            <thead>
+                              <tr className={`border-b text-[10px] font-mono font-bold uppercase tracking-wider ${
+                                isLight
+                                  ? 'border-slate-300 bg-slate-100 text-slate-800'
+                                  : 'border-slate-700 bg-slate-950 text-slate-200'
+                              }`}>
+                                <th rowSpan={2} className="py-2 px-2 text-left border-r border-slate-200 dark:border-slate-800">BTY</th>
+                                <th rowSpan={2} className="py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70">POSTED</th>
+                                <th rowSpan={2} className="py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70">ATTS/OSL</th>
+                                <th rowSpan={2} className="py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70">MSN</th>
+                                <th rowSpan={2} className="py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70">CAT-C</th>
+                                <th rowSpan={2} className="py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70">EXEMPTED</th>
+                                <th rowSpan={2} className="py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70">45-OVER</th>
+                                <th rowSpan={2} className="py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70">OFFR</th>
+                                <th rowSpan={2} className={`py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70 ${isLight ? 'bg-slate-200/70' : 'bg-slate-800/70'}`}>TOTUL OUT</th>
+                                <th rowSpan={2} className={`py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70 ${isLight ? 'bg-cyan-50 text-cyan-900' : 'bg-cyan-500/10 text-cyan-300'}`}>PRESENT</th>
+                                <th rowSpan={2} className={`py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70 ${isLight ? 'bg-emerald-50 text-emerald-900' : 'bg-emerald-500/10 text-emerald-300'}`}>ATND</th>
+                                <th rowSpan={2} className={`py-2 px-1 border-r border-slate-200/70 dark:border-slate-800/70 ${isLight ? 'bg-rose-50 text-rose-900' : 'bg-rose-500/10 text-rose-300'}`}>NOT ATND</th>
+                                <th colSpan={5} className={`py-1.5 px-1 border-b border-r border-slate-300 dark:border-slate-700 ${isLight ? 'bg-sky-100/70 text-sky-900' : 'bg-sky-500/10 text-sky-300'}`}>
+                                  SUMMARY
+                                </th>
+                                <th rowSpan={2} className="py-2 px-1.5">RMK</th>
+                              </tr>
+                              <tr className={`border-b text-[10px] font-mono font-bold ${
+                                isLight
+                                  ? 'border-slate-300 bg-sky-50/70 text-sky-900'
+                                  : 'border-slate-700 bg-sky-950/30 text-sky-300'
+                              }`}>
+                                <th className="py-1.5 px-1 border-r border-slate-200/70 dark:border-slate-800/70">1st</th>
+                                <th className="py-1.5 px-1 border-r border-slate-200/70 dark:border-slate-800/70">2nd</th>
+                                <th className="py-1.5 px-1 border-r border-slate-200/70 dark:border-slate-800/70">3rd</th>
+                                <th className="py-1.5 px-1 border-r border-slate-200/70 dark:border-slate-800/70">4th</th>
+                                <th className="py-1.5 px-1 border-r border-slate-200/70 dark:border-slate-800/70">5th</th>
+                              </tr>
+                            </thead>
+                            <tbody className={`divide-y ${
+                              isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800 text-slate-200'
+                            }`}>
+                              {activeSpdMarchComputedRows.map((row) => {
+                                const isFilteredBty = selectedSpdMarchMatrixCell?.battery === row.battery;
+                                const isBoxActive = (col: SpdMarchMatrixColumnKey) =>
+                                  !isEditingSpdMarchMatrix &&
+                                  selectedSpdMarchMatrixCell?.battery === row.battery &&
+                                  selectedSpdMarchMatrixCell?.column === col;
+
+                                const renderSpdBox = (
+                                  col: SpdMarchMatrixColumnKey,
+                                  val: number,
+                                  editableField?:
+                                    | 'posted'
+                                    | 'attsOsl'
+                                    | 'msn'
+                                    | 'catC'
+                                    | 'exempted'
+                                    | 'over45'
+                                    | 'offr'
+                                    | 'atnd'
+                                    | 'summary1st'
+                                    | 'summary2nd'
+                                    | 'summary3rd'
+                                    | 'summary4th'
+                                    | 'summary5th',
+                                  baseBgCls = '',
+                                  hideZero = false
+                                ) => {
+                                  if (isEditingSpdMarchMatrix && editableField) {
+                                    return (
+                                      <td className={`py-2 px-0.5 ${baseBgCls}`}>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          value={val}
+                                          onChange={(e) =>
+                                            handleUpdateDraftSpdMarchCell(row.battery, editableField, e.target.value)
+                                          }
+                                          className={`w-10 px-1 py-0.5 text-center font-mono text-xs rounded border focus:outline-none focus:border-sky-500 ${
+                                            isLight
+                                              ? 'bg-white border-slate-300 text-slate-900'
+                                              : 'bg-slate-950 border-slate-700 text-white'
+                                          }`}
+                                        />
+                                      </td>
+                                    );
+                                  }
+                                  const active = isBoxActive(col);
+                                  return (
+                                    <td className={`p-0.5 ${baseBgCls}`}>
                                       <button
                                         type="button"
-                                        onClick={() => handleRemoveEmptySpdDateGroup(group.date)}
-                                        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                          isLight
-                                            ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
-                                            : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                        disabled={isEditingSpdMarchMatrix}
+                                        onClick={() => handleSelectSpdMarchMatrixCell(row.battery, col)}
+                                        title={`${row.battery} — ${SPD_MARCH_MATRIX_COLUMN_META[col].shortLabel} নমিনাল তালিকা দেখতে ক্লিক করুন`}
+                                        className={`w-full py-1.5 px-1 rounded font-mono font-semibold tabular-nums transition-all ${
+                                          isEditingSpdMarchMatrix
+                                            ? 'cursor-default opacity-75'
+                                            : 'cursor-pointer hover:ring-1 hover:ring-sky-400/80 hover:bg-sky-500/10'
+                                        } ${
+                                          active
+                                            ? 'ring-2 ring-sky-500 bg-sky-500/20 font-extrabold shadow-xs'
+                                            : ''
                                         }`}
-                                        title="খালি তারিখ গ্রুপ সরান"
                                       >
-                                        <Trash2 className="w-3.5 h-3.5" />
+                                        {hideZero && val === 0 ? '—' : padSpdTwoDigits(val)}
+                                      </button>
+                                    </td>
+                                  );
+                                };
+
+                                return (
+                                  <tr
+                                    key={row.battery}
+                                    className={`transition-colors ${
+                                      isFilteredBty && !isEditingSpdMarchMatrix
+                                        ? isLight
+                                          ? 'bg-sky-50/40'
+                                          : 'bg-sky-500/5'
+                                        : ''
+                                    }`}
+                                  >
+                                    <td className={`py-1.5 px-2 text-left font-bold whitespace-nowrap border-r ${
+                                      isLight ? 'border-slate-200 text-slate-900' : 'border-slate-800 text-white'
+                                    }`}>
+                                      <button
+                                        type="button"
+                                        disabled={isEditingSpdMarchMatrix}
+                                        onClick={() =>
+                                          handleSelectSpdMarchMatrixCell(
+                                            isFilteredBty ? 'All' : row.battery,
+                                            selectedSpdMarchMatrixCell?.column || 'posted'
+                                          )
+                                        }
+                                        className={`text-left font-bold ${
+                                          isEditingSpdMarchMatrix ? '' : 'cursor-pointer hover:text-sky-500'
+                                        }`}
+                                      >
+                                        {row.battery}
+                                      </button>
+                                    </td>
+                                    {renderSpdBox('posted', row.posted, 'posted')}
+                                    {renderSpdBox('attsOsl', row.attsOsl, 'attsOsl')}
+                                    {renderSpdBox('msn', row.msn, 'msn')}
+                                    {renderSpdBox('catC', row.catC, 'catC')}
+                                    {renderSpdBox('exempted', row.exempted, 'exempted')}
+                                    {renderSpdBox('over45', row.over45, 'over45')}
+                                    {renderSpdBox('offr', row.offr, 'offr')}
+                                    {renderSpdBox(
+                                      'totalOut',
+                                      row.totalOut,
+                                      undefined,
+                                      isLight ? 'bg-slate-100/80 text-slate-900' : 'bg-slate-800/40 text-slate-100'
+                                    )}
+                                    {renderSpdBox(
+                                      'present',
+                                      row.present,
+                                      undefined,
+                                      isLight ? 'bg-cyan-50/60 text-cyan-800' : 'bg-cyan-500/5 text-cyan-300'
+                                    )}
+                                    {renderSpdBox(
+                                      'atnd',
+                                      row.atnd,
+                                      'atnd',
+                                      isLight ? 'bg-emerald-50/50 text-emerald-800' : 'bg-emerald-500/5 text-emerald-300'
+                                    )}
+                                    {renderSpdBox(
+                                      'notAtnd',
+                                      row.notAtnd,
+                                      undefined,
+                                      isLight ? 'bg-rose-50/60 text-rose-800' : 'bg-rose-500/10 text-rose-300'
+                                    )}
+                                    {renderSpdBox(
+                                      'summary1st',
+                                      row.summary1st,
+                                      'summary1st',
+                                      isLight ? 'bg-sky-50/40 text-sky-900' : 'bg-sky-500/5 text-sky-300'
+                                    )}
+                                    {renderSpdBox(
+                                      'summary2nd',
+                                      row.summary2nd,
+                                      'summary2nd',
+                                      isLight ? 'bg-sky-50/40 text-sky-900' : 'bg-sky-500/5 text-sky-300'
+                                    )}
+                                    {renderSpdBox(
+                                      'summary3rd',
+                                      row.summary3rd,
+                                      'summary3rd',
+                                      isLight ? 'bg-sky-50/40 text-sky-900' : 'bg-sky-500/5 text-sky-300'
+                                    )}
+                                    {renderSpdBox(
+                                      'summary4th',
+                                      row.summary4th,
+                                      'summary4th',
+                                      isLight ? 'bg-sky-50/40 text-sky-900' : 'bg-sky-500/5 text-sky-300'
+                                    )}
+                                    {renderSpdBox(
+                                      'summary5th',
+                                      row.summary5th,
+                                      'summary5th',
+                                      isLight ? 'bg-sky-50/40 text-sky-900' : 'bg-sky-500/5 text-sky-300',
+                                      !showFifthSummaryCol
+                                    )}
+                                    <td className="py-2 px-1">
+                                      {isEditingSpdMarchMatrix ? (
+                                        <input
+                                          type="text"
+                                          value={row.rmk}
+                                          onChange={(e) =>
+                                            handleUpdateDraftSpdMarchCell(row.battery, 'rmk', e.target.value)
+                                          }
+                                          placeholder="RMK"
+                                          className={`w-14 px-1.5 py-0.5 text-xs rounded border focus:outline-none focus:border-sky-500 ${
+                                            isLight
+                                              ? 'bg-white border-slate-300 text-slate-900'
+                                              : 'bg-slate-950 border-slate-700 text-white'
+                                          }`}
+                                        />
+                                      ) : (
+                                        <span className="text-[11px]">{row.rmk || '—'}</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+
+                              {/* Total Row */}
+                              <tr className={`border-t-2 font-bold ${
+                                isLight
+                                  ? 'border-slate-300 bg-slate-100 text-slate-900'
+                                  : 'border-slate-700 bg-slate-950 text-white'
+                              }`}>
+                                <td className="py-2 px-2 text-left font-extrabold border-r border-slate-200 dark:border-slate-800">
+                                  <button
+                                    type="button"
+                                    disabled={isEditingSpdMarchMatrix}
+                                    onClick={() =>
+                                      handleSelectSpdMarchMatrixCell(
+                                        'All',
+                                        selectedSpdMarchMatrixCell?.column || 'posted'
+                                      )
+                                    }
+                                    className={`font-extrabold ${isEditingSpdMarchMatrix ? '' : 'cursor-pointer hover:text-sky-500'}`}
+                                  >
+                                    Total
+                                  </button>
+                                </td>
+                                {(
+                                  [
+                                    { col: 'posted', val: activeSpdMarchTotalRow.posted, cls: '' },
+                                    { col: 'attsOsl', val: activeSpdMarchTotalRow.attsOsl, cls: '' },
+                                    { col: 'msn', val: activeSpdMarchTotalRow.msn, cls: '' },
+                                    { col: 'catC', val: activeSpdMarchTotalRow.catC, cls: '' },
+                                    { col: 'exempted', val: activeSpdMarchTotalRow.exempted, cls: '' },
+                                    { col: 'over45', val: activeSpdMarchTotalRow.over45, cls: '' },
+                                    { col: 'offr', val: activeSpdMarchTotalRow.offr, cls: '' },
+                                    { col: 'totalOut', val: activeSpdMarchTotalRow.totalOut, cls: '' },
+                                    { col: 'present', val: activeSpdMarchTotalRow.present, cls: 'text-cyan-500' },
+                                    { col: 'atnd', val: activeSpdMarchTotalRow.atnd, cls: 'text-emerald-500' },
+                                    { col: 'notAtnd', val: activeSpdMarchTotalRow.notAtnd, cls: 'text-rose-500' },
+                                    { col: 'summary1st', val: activeSpdMarchTotalRow.summary1st, cls: 'text-sky-500' },
+                                    { col: 'summary2nd', val: activeSpdMarchTotalRow.summary2nd, cls: 'text-sky-500' },
+                                    { col: 'summary3rd', val: activeSpdMarchTotalRow.summary3rd, cls: 'text-sky-500' },
+                                    { col: 'summary4th', val: activeSpdMarchTotalRow.summary4th, cls: 'text-sky-500' },
+                                    { col: 'summary5th', val: activeSpdMarchTotalRow.summary5th, cls: 'text-sky-500' },
+                                  ] as Array<{ col: SpdMarchMatrixColumnKey; val: number; cls: string }>
+                                ).map(({ col, val, cls }) => {
+                                  const active =
+                                    !isEditingSpdMarchMatrix &&
+                                    selectedSpdMarchMatrixCell?.battery === 'All' &&
+                                    selectedSpdMarchMatrixCell?.column === col;
+                                  const hideEmpty5th = col === 'summary5th' && !showFifthSummaryCol && val === 0;
+                                  return (
+                                    <td key={col} className={`p-0.5 ${cls}`}>
+                                      <button
+                                        type="button"
+                                        disabled={isEditingSpdMarchMatrix}
+                                        onClick={() => handleSelectSpdMarchMatrixCell('All', col)}
+                                        title={`Total — ${SPD_MARCH_MATRIX_COLUMN_META[col].shortLabel} নমিনাল তালিকা দেখতে ক্লিক করুন`}
+                                        className={`w-full py-2 px-1 rounded font-mono font-extrabold tabular-nums transition-all ${
+                                          isEditingSpdMarchMatrix
+                                            ? 'cursor-default opacity-75'
+                                            : 'cursor-pointer hover:ring-1 hover:ring-sky-400/80 hover:bg-sky-500/15'
+                                        } ${
+                                          active
+                                            ? 'ring-2 ring-sky-500 bg-sky-500/20 shadow-xs'
+                                            : ''
+                                        }`}
+                                      >
+                                        {hideEmpty5th ? '—' : padSpdTwoDigits(val)}
+                                      </button>
+                                    </td>
+                                  );
+                                })}
+                                <td className="py-2 px-1">—</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* 2. NOMINAL ROLL SECTION BELOW MATRIX */}
+                      <div ref={spdMarchNominalSectionRef} className="space-y-3">
+                        {selectedSpdMarchMatrixCell &&
+                        selectedSpdMarchMatrixCell.column !== 'notAtnd' &&
+                        spdMarchCategoryNominalData ? (
+                          <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                            isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                          }`}>
+                            <div className={`px-4 py-3 border-b space-y-2.5 ${
+                              isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                            }`}>
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                      {SPD_MARCH_MATRIX_COLUMN_META[selectedSpdMarchMatrixCell.column].banglaTitle}
+                                    </h3>
+                                    <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
+                                      isLight
+                                        ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                        : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                    }`}>
+                                      {selectedSpdMarchMatrixCell.battery === 'All'
+                                        ? 'সব ব্যাটারী (Total)'
+                                        : `${getSpdBanglaBattery(selectedSpdMarchMatrixCell.battery)} (${selectedSpdMarchMatrixCell.battery})`}
+                                    </span>
+                                    <span className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
+                                      isLight
+                                        ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                        : 'bg-slate-800 text-slate-200 border-slate-700'
+                                    }`}>
+                                      ম্যাট্রিক্স: {padSpdTwoDigits(spdMarchCategoryNominalData.matrixCount)} · নমিনাল: {spdMarchCategoryNominalData.items.length} জন
+                                    </span>
+                                  </div>
+                                  <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                    {SPD_MARCH_MATRIX_COLUMN_META[selectedSpdMarchMatrixCell.column].description}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={isDownloadingSpdMarchPdf}
+                                    onClick={async () => {
+                                      setIsDownloadingSpdMarchPdf(true);
+                                      try {
+                                        await downloadSpdMarchCategoryNominalPdf({
+                                          titleBanner: activeSpdMarchState.title,
+                                          dateLabel: formatSpdStateDateDDMMYYYY(activeSpdMarchState.date),
+                                          title: SPD_MARCH_MATRIX_COLUMN_META[selectedSpdMarchMatrixCell.column].banglaTitle,
+                                          categoryShort: SPD_MARCH_MATRIX_COLUMN_META[selectedSpdMarchMatrixCell.column].shortLabel,
+                                          batteryLabel:
+                                            selectedSpdMarchMatrixCell.battery === 'All'
+                                              ? 'সব ব্যাটারী (Total)'
+                                              : `${getSpdBanglaBattery(selectedSpdMarchMatrixCell.battery)} (${selectedSpdMarchMatrixCell.battery})`,
+                                          items: spdMarchCategoryNominalData.items,
+                                        });
+                                        showNotification('নমিনাল তালিকা PDF ডাউনলোড সম্পন্ন।');
+                                      } finally {
+                                        setIsDownloadingSpdMarchPdf(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>PDF</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      downloadSpdMarchCategoryNominalExcel({
+                                        titleBanner: activeSpdMarchState.title,
+                                        dateLabel: formatSpdStateDateDDMMYYYY(activeSpdMarchState.date),
+                                        title: SPD_MARCH_MATRIX_COLUMN_META[selectedSpdMarchMatrixCell.column].banglaTitle,
+                                        categoryShort: SPD_MARCH_MATRIX_COLUMN_META[selectedSpdMarchMatrixCell.column].shortLabel,
+                                        batteryLabel:
+                                          selectedSpdMarchMatrixCell.battery === 'All'
+                                            ? 'সব ব্যাটারী (Total)'
+                                            : `${getSpdBanglaBattery(selectedSpdMarchMatrixCell.battery)} (${selectedSpdMarchMatrixCell.battery})`,
+                                        items: spdMarchCategoryNominalData.items,
+                                      });
+                                      showNotification('নমিনাল তালিকা Excel ডাউনলোড সম্পন্ন।');
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                                    <span>Excel</span>
+                                  </button>
+                                  {!isGuest &&
+                                    (selectedSpdMarchMatrixCell.column === 'catC' ||
+                                      selectedSpdMarchMatrixCell.column === 'exempted' ||
+                                      selectedSpdMarchMatrixCell.column === 'over45') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setIsSpdMarchQuickTagOpen((prev) => !prev)}
+                                        className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Plus className="w-3.5 h-3.5" />
+                                        <span>
+                                          {selectedSpdMarchMatrixCell.column === 'catC'
+                                            ? 'CAT-C সদস্য যুক্ত'
+                                            : selectedSpdMarchMatrixCell.column === 'exempted'
+                                            ? 'EXEMPTED সদস্য যুক্ত'
+                                            : '45-OVER সদস্য যুক্ত'}
+                                        </span>
                                       </button>
                                     )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedSpdMarchMatrixCell(null);
+                                      setSpdMarchNaBtyFilter('All');
+                                    }}
+                                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                                      isLight
+                                        ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                        : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    NOT ATND তালিকা ({activeSpdMarchState.nonAttended.length})
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Quick Tag Picker for CAT-C / EXEMPTED / 45-OVER */}
+                              {isSpdMarchQuickTagOpen &&
+                                !isGuest &&
+                                (selectedSpdMarchMatrixCell.column === 'catC' ||
+                                  selectedSpdMarchMatrixCell.column === 'exempted' ||
+                                  selectedSpdMarchMatrixCell.column === 'over45') && (
+                                  <div className={`p-3 rounded-lg border space-y-2 ${
+                                    isLight
+                                      ? 'bg-amber-50/70 border-amber-200'
+                                      : 'bg-slate-900 border-amber-500/30'
+                                  }`}>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className={`text-xs font-semibold ${isLight ? 'text-amber-900' : 'text-amber-300'}`}>
+                                        ডাটাবেজ থেকে{' '}
+                                        {selectedSpdMarchMatrixCell.column === 'catC'
+                                          ? 'CAT-C'
+                                          : selectedSpdMarchMatrixCell.column === 'exempted'
+                                          ? 'EXEMPTED'
+                                          : '45-OVER'}{' '}
+                                        তালিকায় সদস্য যুক্ত করুন:
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setIsSpdMarchQuickTagOpen(false)}
+                                        className="text-slate-400 hover:text-white cursor-pointer"
+                                      >
+                                        <X className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
+                                      value={spdMarchQuickTagSearch}
+                                      onChange={(e) => setSpdMarchQuickTagSearch(e.target.value)}
+                                      className={`w-full px-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-sky-500 ${
+                                        isLight
+                                          ? 'bg-white border-slate-300 text-slate-900'
+                                          : 'bg-slate-950 border-slate-700 text-white'
+                                      }`}
+                                    />
+                                    <div className="max-h-40 overflow-y-auto divide-y divide-slate-800/40">
+                                      {spdMarchQuickTagCandidates.map((p) => (
+                                        <div
+                                          key={p.id}
+                                          className="py-1.5 px-2 flex items-center justify-between gap-2 text-xs"
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <span className="font-mono font-bold text-amber-500 shrink-0">
+                                              {p.snkNo}
+                                            </span>
+                                            <RankBadge rank={p.rk} trade={p.trade} size="sm" />
+                                            <span className="truncate font-medium">{p.name}</span>
+                                            <span className="text-[10px] opacity-70 shrink-0">
+                                              ({getSpdBanglaBattery(p.battery)})
+                                            </span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleToggleSpdMarchCategoryTag(
+                                                selectedSpdMarchMatrixCell.column === 'catC'
+                                                  ? 'catCSnkNos'
+                                                  : selectedSpdMarchMatrixCell.column === 'exempted'
+                                                  ? 'exemptedSnkNos'
+                                                  : 'over45SnkNos',
+                                                p.snkNo || p.id,
+                                                p.name,
+                                                'add'
+                                              )
+                                            }
+                                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                                          >
+                                            + যুক্ত
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
                                   </div>
+                                )}
+
+                              {/* Battery Filter Pills & Search */}
+                              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+                                <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs flex-wrap ${
+                                  isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
+                                }`}>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleSelectSpdMarchMatrixCell('All', selectedSpdMarchMatrixCell.column)
+                                    }
+                                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                      selectedSpdMarchMatrixCell.battery === 'All'
+                                        ? 'bg-sky-600 text-white font-semibold'
+                                        : isLight
+                                        ? 'text-slate-600 hover:text-slate-900'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    সব (
+                                    {(Object.values(spdMarchCategoryNominalData.countsByBattery) as number[]).reduce(
+                                      (a, b) => a + b,
+                                      0
+                                    )}
+                                    )
+                                  </button>
+                                  {SPD_MARCH_BATTERY_ORDER.map((b) => {
+                                    const isSel = selectedSpdMarchMatrixCell.battery === b;
+                                    return (
+                                      <button
+                                        key={b}
+                                        type="button"
+                                        onClick={() =>
+                                          handleSelectSpdMarchMatrixCell(
+                                            isSel ? 'All' : b,
+                                            selectedSpdMarchMatrixCell.column
+                                          )
+                                        }
+                                        className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                          isSel
+                                            ? 'bg-sky-600 text-white font-semibold'
+                                            : isLight
+                                            ? 'text-slate-600 hover:text-slate-900'
+                                            : 'text-slate-400 hover:text-slate-200'
+                                        }`}
+                                      >
+                                        {getSpdBanglaBattery(b)} ({spdMarchCategoryNominalData.countsByBattery[b]})
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="relative">
+                                  <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                    isLight ? 'text-slate-400' : 'text-slate-500'
+                                  }`} />
+                                  <input
+                                    type="text"
+                                    placeholder="সেনা নং, পদবী বা নাম খুঁজুন..."
+                                    value={spdMarchCatSearch}
+                                    onChange={(e) => setSpdMarchCatSearch(e.target.value)}
+                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-sky-500 w-full xl:w-56 ${
+                                      isLight
+                                        ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                                        : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+                              <table className="w-full text-left text-xs border-collapse">
+                                <thead className="sticky top-0 z-10">
+                                  <tr className={`border-b text-[11px] font-bold ${
+                                    isLight
+                                      ? 'border-slate-200 bg-slate-100 text-slate-700'
+                                      : 'border-slate-800 bg-slate-950 text-slate-300'
+                                  }`}>
+                                    <th className="py-2.5 px-3 w-12 text-center">ক্র/নং</th>
+                                    <th className="py-2.5 px-3">সেনা নং</th>
+                                    <th className="py-2.5 px-3">পদবী ও ট্রেড</th>
+                                    <th className="py-2.5 px-3">নাম</th>
+                                    <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
+                                    <th className="py-2.5 px-3 text-center">অবস্থান / বিবরণ</th>
+                                    <th className="py-2.5 px-3 text-center">ক্যাটাগরী</th>
+                                    <th className="py-2.5 px-3">মন্তব্য (Remarks)</th>
+                                    {!isGuest &&
+                                      (selectedSpdMarchMatrixCell.column === 'catC' ||
+                                        selectedSpdMarchMatrixCell.column === 'exempted' ||
+                                        selectedSpdMarchMatrixCell.column === 'over45') && (
+                                        <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
+                                      )}
+                                  </tr>
+                                </thead>
+                                <tbody className={`divide-y ${
+                                  isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'
+                                }`}>
+                                  {spdMarchCategoryNominalData.items.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={
+                                          !isGuest &&
+                                          (selectedSpdMarchMatrixCell.column === 'catC' ||
+                                            selectedSpdMarchMatrixCell.column === 'exempted' ||
+                                            selectedSpdMarchMatrixCell.column === 'over45')
+                                            ? 9
+                                            : 8
+                                        }
+                                        className={`py-10 text-center text-xs ${
+                                          isLight ? 'text-slate-500' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {selectedSpdMarchMatrixCell.column === 'catC' ||
+                                        selectedSpdMarchMatrixCell.column === 'exempted' ||
+                                        selectedSpdMarchMatrixCell.column === 'over45'
+                                          ? `ম্যাট্রিক্সে ${padSpdTwoDigits(
+                                              spdMarchCategoryNominalData.matrixCount
+                                            )} জন নির্ধারিত আছে — উপরে "+ যুক্ত" বাটনে ক্লিক করে ডাটাবেজ থেকে সদস্য ট্যাগ করুন।`
+                                          : selectedSpdMarchMatrixCell.column.startsWith('summary')
+                                          ? `ম্যাট্রিক্সে ${padSpdTwoDigits(
+                                              spdMarchCategoryNominalData.matrixCount
+                                            )} জন নির্ধারিত আছে — "তারিখ ভিত্তিক" ট্যাবে তারিখ-ভিত্তিক স্প্রীড মার্চ রেকর্ড যুক্ত করলে এখানে নামীয় তালিকা দেখাবে।`
+                                          : 'এই ক্যাটাগরীতে কোনো সদস্য পাওয়া যায়নি।'}
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    spdMarchCategoryNominalData.items.map((item, idx) => (
+                                      <tr
+                                        key={item.key}
+                                        className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}
+                                      >
+                                        <td className="py-2 px-3 text-center font-semibold">
+                                          {toBanglaDigits(idx + 1)}।
+                                        </td>
+                                        <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">
+                                          {item.snkNo}
+                                        </td>
+                                        <td className="py-2 px-3 whitespace-nowrap">
+                                          <RankBadge rank={item.rk} trade={item.trade} size="sm" />
+                                        </td>
+                                        <td className="py-2 px-3">
+                                          {item.person ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => onViewDossier(item.person!)}
+                                              className={`hover:text-sky-500 hover:underline font-medium text-left cursor-pointer ${
+                                                isLight ? 'text-slate-900' : 'text-white'
+                                              }`}
+                                            >
+                                              {item.name}
+                                            </button>
+                                          ) : (
+                                            <span>{item.name}</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2 px-3 text-center whitespace-nowrap">
+                                          {getSpdBanglaBattery(item.battery)}
+                                        </td>
+                                        <td className="py-2 px-3 text-center">
+                                          <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
+                                            isLight
+                                              ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                                          }`}>
+                                            {item.locationOrDetail}
+                                          </span>
+                                        </td>
+                                        <td className="py-2 px-3 text-center whitespace-nowrap">
+                                          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                            item.categoryLabel.includes('PRESENT') ||
+                                            item.categoryLabel.includes('ATND') ||
+                                            item.categoryLabel.includes('বার')
+                                              ? isLight
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                              : isLight
+                                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                              : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                          }`}>
+                                            {item.categoryLabel}
+                                          </span>
+                                        </td>
+                                        <td className="py-2 px-3">
+                                          <InlineRemarksCell
+                                            value={
+                                              item.person
+                                                ? item.person.remarks || item.person.rmk || item.remarks || ''
+                                                : item.remarks || ''
+                                            }
+                                            onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val)}
+                                            isLight={isLight}
+                                            readOnly={isGuest || !item.person}
+                                            placeholder="+ মন্তব্য"
+                                            minWidthClass="w-32 sm:w-40"
+                                          />
+                                        </td>
+                                        {!isGuest &&
+                                          (selectedSpdMarchMatrixCell.column === 'catC' ||
+                                            selectedSpdMarchMatrixCell.column === 'exempted' ||
+                                            selectedSpdMarchMatrixCell.column === 'over45') && (
+                                            <td className="py-2 px-3 text-right">
+                                              {item.canUntagField && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleToggleSpdMarchCategoryTag(
+                                                      item.canUntagField!,
+                                                      item.snkNo,
+                                                      item.name,
+                                                      'remove'
+                                                    )
+                                                  }
+                                                  className="px-2 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[10px] font-semibold cursor-pointer"
+                                                >
+                                                  বাদ দিন
+                                                </button>
+                                              )}
+                                            </td>
+                                          )}
+                                      </tr>
+                                    ))
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        ) : (
+                          /* 3. 7-COLUMN BANGLA NON-ATTENDED PARTY NOMINAL TABLE */
+                          <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                            isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                          }`}>
+                            <div className={`px-4 py-3 border-b space-y-2.5 ${
+                              isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                            }`}>
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                  <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                    স্প্রীড মার্চ অংশগ্রহণ না করা পার্টির নামীয় তালিকা ({toBanglaDigits(activeSpdMarchState.nonAttended.length)} জন)
+                                  </h3>
+                                  <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                    ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · ক্র/নং, পদবী, নাম, ব্যাটারী, না করার কারন, অবস্থান ও মন্তব্য
+                                  </p>
+                                </div>
+
+                                {!isGuest && (
+                                  <button
+                                    type="button"
+                                    onClick={handleOpenAddSpdMarchNaModal}
+                                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>অনুপস্থিত সদস্য যুক্ত করুন</span>
+                                  </button>
                                 )}
                               </div>
 
-                              {/* Inline Quick-Add Soldier Search & Normal Suggestion Dropdown */}
-                              {!isGuest && isQuickOpen && (
-                                <div className={`px-3.5 py-2.5 border-b space-y-1.5 ${
-                                  isLight ? 'bg-emerald-50/50 border-slate-200' : 'bg-emerald-500/5 border-slate-800'
+                              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+                                <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs flex-wrap ${
+                                  isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
                                 }`}>
-                                  <div className="flex items-center gap-2">
-                                    <div className="relative flex-1">
-                                      <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
-                                        isLight ? 'text-slate-400' : 'text-slate-500'
-                                      }`} />
-                                      <input
-                                        type="text"
-                                        autoFocus
-                                        placeholder="সেনা নং, পদবি বা নাম লিখুন..."
-                                        value={quickAddSearch}
-                                        disabled={Boolean(isQuickSavingKey)}
-                                        onChange={(e) => setQuickAddSearch(e.target.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            if (!quickAddSearch.trim()) return;
-                                            const firstAvailable = quickAddCandidates.find((c) => !c.alreadyInDate);
-                                            if (firstAvailable) {
-                                              handleQuickAddSoldierToDate(firstAvailable.person, group.date);
-                                            } else {
-                                              showNotification('এই নামে নতুন যুক্ত করার মতো কোনো সৈনিক পাওয়া যায়নি।');
-                                            }
-                                          } else if (e.key === 'Escape') {
-                                            setActiveQuickAddDate(null);
-                                            setQuickAddSearch('');
-                                          }
-                                        }}
-                                        className={`w-full pl-8 pr-8 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 ${
-                                          isLight
-                                            ? 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
-                                            : 'bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-500'
+                                  <button
+                                    type="button"
+                                    onClick={() => setSpdMarchNaBtyFilter('All')}
+                                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                      spdMarchNaBtyFilter === 'All'
+                                        ? 'bg-amber-600 text-white font-semibold'
+                                        : isLight
+                                        ? 'text-slate-600 hover:text-slate-900'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    সব ({activeSpdMarchState.nonAttended.length})
+                                  </button>
+                                  {SPD_MARCH_BATTERY_ORDER.map((b) => {
+                                    const isSel = spdMarchNaBtyFilter === b;
+                                    return (
+                                      <button
+                                        key={b}
+                                        type="button"
+                                        onClick={() => setSpdMarchNaBtyFilter(isSel ? 'All' : b)}
+                                        className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                          isSel
+                                            ? 'bg-amber-600 text-white font-semibold'
+                                            : isLight
+                                            ? 'text-slate-600 hover:text-slate-900'
+                                            : 'text-slate-400 hover:text-slate-200'
                                         }`}
-                                      />
-                                      {quickAddSearch && (
+                                      >
+                                        {getSpdBanglaBattery(b)} ({spdMarchNaCountsByBattery[b]})
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="relative">
+                                  <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                    isLight ? 'text-slate-400' : 'text-slate-500'
+                                  }`} />
+                                  <input
+                                    type="text"
+                                    placeholder="নাম, পদবী, কারন বা অবস্থান..."
+                                    value={spdMarchNaSearch}
+                                    onChange={(e) => setSpdMarchNaSearch(e.target.value)}
+                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-56 ${
+                                      isLight
+                                        ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                                        : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs border-collapse">
+                                <thead>
+                                  <tr className={`border-b text-[11px] font-bold ${
+                                    isLight
+                                      ? 'border-slate-200 bg-slate-100/90 text-slate-700'
+                                      : 'border-slate-800 bg-slate-950/70 text-slate-300'
+                                  }`}>
+                                    <th className="py-2.5 px-3 w-14 text-center">ক্র/নং</th>
+                                    <th className="py-2.5 px-3">পদবী</th>
+                                    <th className="py-2.5 px-3">নাম</th>
+                                    <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
+                                    <th className="py-2.5 px-3 text-center">না করার কারন</th>
+                                    <th className="py-2.5 px-3 text-center">অবস্থান</th>
+                                    <th className="py-2.5 px-3 text-center">মন্তব্য</th>
+                                    {!isGuest && <th className="py-2.5 px-3 text-right">অ্যাকশন</th>}
+                                  </tr>
+                                </thead>
+                                <tbody className={`divide-y ${
+                                  isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'
+                                }`}>
+                                  {filteredSpdMarchNonAttended.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={isGuest ? 7 : 8}
+                                        className={`py-8 text-center text-xs ${
+                                          isLight ? 'text-slate-500' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        স্প্রীড মার্চে অংশগ্রহণ না করা কোনো সদস্য নেই।
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    filteredSpdMarchNonAttended.map((entry, idx) => {
+                                      const isInlineEdit = editingSpdMarchNaId === entry.id;
+                                      const linkedPerson = entry.snkNo
+                                        ? findPerson(entry.snkNo, entry.personnelId)
+                                        : undefined;
+
+                                      if (isInlineEdit) {
+                                        return (
+                                          <tr
+                                            key={entry.id}
+                                            className={isLight ? 'bg-amber-50/70' : 'bg-amber-500/10'}
+                                          >
+                                            <td className="py-2 px-3 text-center font-semibold">
+                                              {toBanglaDigits(idx + 1)}।
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineSpdMarchNaRankTrade}
+                                                onChange={(e) => setInlineSpdMarchNaRankTrade(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineSpdMarchNaName}
+                                                onChange={(e) => setInlineSpdMarchNaName(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <select
+                                                value={inlineSpdMarchNaBattery}
+                                                onChange={(e) =>
+                                                  setInlineSpdMarchNaBattery(e.target.value as SpdMarchBatteryKey)
+                                                }
+                                                className={`px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              >
+                                                {SPD_MARCH_BATTERY_ORDER.map((b) => (
+                                                  <option key={b} value={b}>
+                                                    {getSpdBanglaBattery(b)} ({b})
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineSpdMarchNaReason}
+                                                onChange={(e) => setInlineSpdMarchNaReason(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineSpdMarchNaLocation}
+                                                onChange={(e) => setInlineSpdMarchNaLocation(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-2">
+                                              <input
+                                                type="text"
+                                                value={inlineSpdMarchNaRemarks}
+                                                onChange={(e) => setInlineSpdMarchNaRemarks(e.target.value)}
+                                                className={`w-full px-2 py-1 text-xs rounded border ${
+                                                  isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700 text-white'
+                                                }`}
+                                              />
+                                            </td>
+                                            <td className="py-2 px-3 text-right">
+                                              <div className="inline-flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleSaveInlineSpdMarchNa(entry.id)}
+                                                  className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                                                >
+                                                  সেভ
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setEditingSpdMarchNaId(null)}
+                                                  className={`px-2 py-1 rounded text-[11px] cursor-pointer ${
+                                                    isLight ? 'bg-slate-200 text-slate-700' : 'bg-slate-800 text-slate-300'
+                                                  }`}
+                                                >
+                                                  বাতিল
+                                                </button>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      }
+
+                                      return (
+                                        <tr
+                                          key={entry.id}
+                                          className={`transition-colors ${
+                                            isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
+                                          }`}
+                                        >
+                                          <td className="py-2 px-3 text-center font-semibold">
+                                            {toBanglaDigits(idx + 1)}।
+                                          </td>
+                                          <td className="py-2 px-3 whitespace-nowrap">{entry.rankTradeBn}</td>
+                                          <td className="py-2 px-3">
+                                            {linkedPerson ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => onViewDossier(linkedPerson)}
+                                                className={`hover:text-sky-500 hover:underline cursor-pointer text-left font-medium ${
+                                                  isLight ? 'text-slate-900' : 'text-white'
+                                                }`}
+                                                title={`${linkedPerson.snkNo} — ডসিয়ার দেখতে ক্লিক করুন`}
+                                              >
+                                                {entry.nameBn}
+                                              </button>
+                                            ) : (
+                                              <span>{entry.nameBn}</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-3 text-center whitespace-nowrap">
+                                            {getSpdBanglaBattery(entry.battery)}
+                                          </td>
+                                          <td className="py-2 px-3 text-center">
+                                            {entry.reasonBn ? (
+                                              <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
+                                                isLight
+                                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                                  : 'bg-rose-500/10 text-rose-300 border-rose-500/25'
+                                              }`}>
+                                                {entry.reasonBn}
+                                              </span>
+                                            ) : (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-3 text-center whitespace-nowrap">
+                                            <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
+                                              entry.locationBn === 'হাজির'
+                                                ? isLight
+                                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                  : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                                                : isLight
+                                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                : 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                                            }`}>
+                                              {entry.locationBn || '—'}
+                                            </span>
+                                          </td>
+                                          <td className="py-2 px-3 text-center text-[11px]">
+                                            <InlineRemarksCell
+                                              value={entry.remarksBn || ''}
+                                              onSave={async (val) => {
+                                                const nextList = activeSpdMarchState.nonAttended.map((na) =>
+                                                  na.id === entry.id ? { ...na, remarksBn: val } : na
+                                                );
+                                                await persistSpdMarchYearState(
+                                                  {
+                                                    ...activeSpdMarchState,
+                                                    nonAttended: nextList,
+                                                  },
+                                                  'মন্তব্য সংরক্ষণ করা হয়েছে।'
+                                                );
+                                              }}
+                                              isLight={isLight}
+                                              readOnly={isGuest}
+                                              placeholder="+ মন্তব্য"
+                                              align="center"
+                                              minWidthClass="w-28 sm:w-36"
+                                            />
+                                          </td>
+                                          {!isGuest && (
+                                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                                              <div className="inline-flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleMarkSpdMarchNaAttended(entry)}
+                                                  className="px-2 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer"
+                                                  title="অংশগ্রহণকারী হিসেবে চিহ্নিত করুন (ATND +1)"
+                                                >
+                                                  অংশগ্রহণ
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleStartInlineEditSpdMarchNa(entry)}
+                                                  className={`p-1 rounded transition-colors cursor-pointer ${
+                                                    isLight
+                                                      ? 'hover:bg-slate-200 text-slate-500 hover:text-slate-800'
+                                                      : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+                                                  }`}
+                                                  title="এডিট করুন"
+                                                >
+                                                  <Edit3 className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteSpdMarchNaEntry(entry)}
+                                                  className={`p-1 rounded transition-colors cursor-pointer ${
+                                                    isLight
+                                                      ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
+                                                      : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                                  }`}
+                                                  title="তালিকা থেকে বাদ দিন"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            </td>
+                                          )}
+                                        </tr>
+                                      );
+                                    })
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Filter Bar + New Group Button inside Date Groups View */}
+                      <div className={`flex flex-col gap-3 border p-3 rounded-xl ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                      }`}>
+                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs ${
+                              isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
+                            }`}>
+                              {(['All', 'HQ Bty', 'P Bty', 'Q Bty', 'R Bty', 'EME'] as const).map((b) => (
+                                <button
+                                  key={b}
+                                  type="button"
+                                  onClick={() => setBtyFilter(b)}
+                                  className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                                    btyFilter === b
+                                      ? 'bg-sky-600 text-white font-semibold shadow-xs'
+                                      : isLight
+                                      ? 'text-slate-600 hover:text-slate-900'
+                                      : 'text-slate-400 hover:text-slate-200'
+                                  }`}
+                                >
+                                  {b === 'All' ? 'সব' : b.replace(' Bty', '')}
+                                </button>
+                              ))}
+                            </div>
+
+                            {!isGuest && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNewSpdDateInput(getDefaultDateForSpdMarchYear(selectedSpdMarchYear));
+                                  setIsSpdGroupModalOpen(true);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>নতুন গ্রুপ তৈরি</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="relative">
+                            <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                              isLight ? 'text-slate-400' : 'text-slate-500'
+                            }`} />
+                            <input
+                              type="text"
+                              placeholder="সেনা নং বা নাম লিখুন..."
+                              value={searchQuery}
+                              onChange={(e) => setSearchQuery(e.target.value)}
+                              className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-sky-500 w-full xl:w-52 ${
+                                isLight
+                                  ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                                  : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {spdMarchCountFilter === '0' ? (
+                        /* 0-count personnel view with 1-click quick add */
+                        <div className={`border rounded-xl overflow-hidden shadow-sm ${
+                          isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                        }`}>
+                          {renderRecordsTable()}
+                        </div>
+                      ) : (
+                        /* Date-wise Groups inside Selected Spd March Year */
+                        <div className="space-y-3">
+                          {isLoading ? (
+                            <div className={`border rounded-xl py-12 text-center text-xs ${
+                              isLight ? 'bg-white border-slate-200 text-slate-500' : 'bg-slate-900 border-slate-800 text-slate-400'
+                            }`}>
+                              Supabase থেকে প্রশিক্ষণ রেকর্ড লোড হচ্ছে...
+                            </div>
+                          ) : spdMarchDateGroups.length === 0 ? (
+                            <div className={`border rounded-xl py-12 px-4 text-center text-xs space-y-2 ${
+                              isLight ? 'bg-white border-slate-200 text-slate-500' : 'bg-slate-900 border-slate-800 text-slate-400'
+                            }`}>
+                              <p className="font-medium">
+                                {spdMarchCountFilter === 'All'
+                                  ? `${selectedSpdMarchYear} সালে এখনো কোনো তারিখ গ্রুপ বা রেকর্ড পাওয়া যায়নি।`
+                                  : `${selectedSpdMarchYear} সালে নির্ধারিত ফিল্টার অনুযায়ী কোনো সৈনিক পাওয়া যায়নি।`}
+                              </p>
+                              {!isGuest && spdMarchCountFilter === 'All' && (
+                                <p className="text-[11px] opacity-80">
+                                  উপরের &ldquo;নতুন গ্রুপ তৈরি&rdquo; বাটনে ক্লিক করে তারিখ ভিত্তিক গ্রুপ তৈরি করুন এবং নিচে সৈনিক যুক্ত করুন।
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            spdMarchDateGroups.map((group) => {
+                              const isCollapsed = Boolean(collapsedSpdDates[group.date]);
+                              const isQuickOpen = activeQuickAddDate === group.date;
+
+                              return (
+                                <div
+                                  key={group.date}
+                                  className={`border rounded-xl overflow-hidden shadow-sm ${
+                                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+                                  }`}
+                                >
+                                  {/* Date Group Header */}
+                                  <div className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b ${
+                                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
+                                  }`}>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCollapsedSpdDates((prev) => ({
+                                          ...prev,
+                                          [group.date]: !prev[group.date],
+                                        }))
+                                      }
+                                      className="flex items-center gap-2 text-left cursor-pointer"
+                                    >
+                                      {isCollapsed ? (
+                                        <ChevronRight className={`w-4 h-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
+                                      ) : (
+                                        <ChevronDown className={`w-4 h-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
+                                      )}
+                                      <Calendar className="w-4 h-4 text-sky-500 shrink-0" />
+                                      <span className={`text-sm font-bold tracking-tight ${
+                                        isLight ? 'text-slate-900' : 'text-white'
+                                      }`}>
+                                        {formatSpdDateLabel(group.date)}
+                                      </span>
+                                      <span className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
+                                        isLight
+                                          ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                          : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                      }`}>
+                                        {group.records.length} জন
+                                      </span>
+                                    </button>
+
+                                    {!isGuest && (
+                                      <div className="flex items-center gap-1.5">
                                         <button
                                           type="button"
-                                          onClick={() => setQuickAddSearch('')}
-                                          className={`absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer ${
-                                            isLight ? 'text-slate-400 hover:text-slate-700' : 'text-slate-400 hover:text-white'
+                                          onClick={() => {
+                                            if (isQuickOpen) {
+                                              setActiveQuickAddDate(null);
+                                              setQuickAddSearch('');
+                                            } else {
+                                              setCollapsedSpdDates((prev) => ({ ...prev, [group.date]: false }));
+                                              setActiveQuickAddDate(group.date);
+                                              setQuickAddSearch('');
+                                            }
+                                          }}
+                                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                            isQuickOpen
+                                              ? isLight
+                                                ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                                                : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                                           }`}
-                                          title="ক্লিয়ার করুন"
+                                        >
+                                          {isQuickOpen ? (
+                                            <>
+                                              <X className="w-3 h-3" />
+                                              <span>বন্ধ করুন</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Plus className="w-3 h-3" />
+                                              <span>সৈনিক যুক্ত করুন</span>
+                                            </>
+                                          )}
+                                        </button>
+
+                                        {group.records.length === 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRemoveEmptySpdDateGroup(group.date)}
+                                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                              isLight
+                                                ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
+                                                : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                            }`}
+                                            title="খালি তারিখ গ্রুপ সরান"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {/* Inline Quick-Add Soldier Search & Normal Suggestion Dropdown */}
+                                  {!isGuest && isQuickOpen && (
+                                    <div className={`px-3.5 py-2.5 border-b space-y-1.5 ${
+                                      isLight ? 'bg-emerald-50/50 border-slate-200' : 'bg-emerald-500/5 border-slate-800'
+                                    }`}>
+                                      <div className="flex items-center gap-2">
+                                        <div className="relative flex-1">
+                                          <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
+                                            isLight ? 'text-slate-400' : 'text-slate-500'
+                                          }`} />
+                                          <input
+                                            type="text"
+                                            autoFocus
+                                            placeholder="সেনা নং, পদবি বা নাম লিখুন..."
+                                            value={quickAddSearch}
+                                            disabled={Boolean(isQuickSavingKey)}
+                                            onChange={(e) => setQuickAddSearch(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                if (!quickAddSearch.trim()) return;
+                                                const firstAvailable = quickAddCandidates.find((c) => !c.alreadyInDate);
+                                                if (firstAvailable) {
+                                                  handleQuickAddSoldierToDate(firstAvailable.person, group.date);
+                                                } else {
+                                                  showNotification('এই নামে নতুন যুক্ত করার মতো কোনো সৈনিক পাওয়া যায়নি।');
+                                                }
+                                              } else if (e.key === 'Escape') {
+                                                setActiveQuickAddDate(null);
+                                                setQuickAddSearch('');
+                                              }
+                                            }}
+                                            className={`w-full pl-8 pr-8 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 ${
+                                              isLight
+                                                ? 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
+                                                : 'bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-500'
+                                            }`}
+                                          />
+                                          {quickAddSearch && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setQuickAddSearch('')}
+                                              className={`absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer ${
+                                                isLight ? 'text-slate-400 hover:text-slate-700' : 'text-slate-400 hover:text-white'
+                                              }`}
+                                              title="ক্লিয়ার করুন"
+                                            >
+                                              <X className="w-3.5 h-3.5" />
+                                            </button>
+                                          )}
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setActiveQuickAddDate(null);
+                                            setQuickAddSearch('');
+                                          }}
+                                          className={`p-1.5 rounded-lg border cursor-pointer ${
+                                            isLight
+                                              ? 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
+                                              : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                                          }`}
+                                          title="বন্ধ করুন"
                                         >
                                           <X className="w-3.5 h-3.5" />
                                         </button>
-                                      )}
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setActiveQuickAddDate(null);
-                                        setQuickAddSearch('');
-                                      }}
-                                      className={`p-1.5 rounded-lg border cursor-pointer ${
-                                        isLight
-                                          ? 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
-                                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                                      }`}
-                                      title="বন্ধ করুন"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
+                                      </div>
 
-                                  {quickAddSearch.trim().length > 0 && (
-                                    <div className={`border divide-y rounded-xl max-h-56 overflow-y-auto shadow-lg ${
-                                      isLight
-                                        ? 'bg-white border-slate-200 divide-slate-100'
-                                        : 'bg-slate-900 border-slate-700 divide-slate-800'
-                                    }`}>
-                                      {quickAddCandidates.length > 0 ? (
-                                        quickAddCandidates.map(({ person, pKey, alreadyInDate }) => {
-                                          const isSavingThis = isQuickSavingKey === `${group.date}::${pKey}`;
-                                          return (
-                                            <button
-                                              key={pKey}
-                                              type="button"
-                                              disabled={alreadyInDate || isSavingThis}
-                                              onClick={() => handleQuickAddSoldierToDate(person, group.date)}
-                                              className={`w-full p-2.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
-                                                alreadyInDate
-                                                  ? isLight
-                                                    ? 'bg-slate-50 text-slate-400 cursor-default'
-                                                    : 'bg-slate-950/60 text-slate-500 cursor-default'
-                                                  : isLight
-                                                  ? 'hover:bg-emerald-50 text-slate-900 cursor-pointer'
-                                                  : 'hover:bg-slate-800 text-slate-200 cursor-pointer'
-                                              }`}
-                                            >
-                                              <div className="flex items-center gap-2 min-w-0">
-                                                <span className={`font-mono font-bold shrink-0 ${
-                                                  isLight ? 'text-amber-700' : 'text-amber-400'
-                                                }`}>
-                                                  {person.snkNo}
-                                                </span>
-                                                <RankBadge rank={person.rk} trade={person.trade} size="sm" />
-                                                <span className="font-semibold truncate">{person.name}</span>
-                                                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
-                                                  isLight
-                                                    ? 'bg-slate-100 border-slate-200 text-slate-600'
-                                                    : 'bg-slate-950 border-slate-800 text-slate-400'
-                                                }`}>
-                                                  {person.battery}
-                                                </span>
-                                              </div>
-                                              {alreadyInDate ? (
-                                                <span className="text-[10px] font-mono text-emerald-500 inline-flex items-center gap-1 shrink-0">
-                                                  <CheckCircle2 className="w-3 h-3" />
-                                                  <span>যুক্ত আছে</span>
-                                                </span>
-                                              ) : (
-                                                <span className="text-[10px] font-mono text-emerald-400 shrink-0">
-                                                  {isSavingThis ? 'যুক্ত হচ্ছে...' : '+ যুক্ত'}
-                                                </span>
-                                              )}
-                                            </button>
-                                          );
-                                        })
-                                      ) : (
-                                        <div className={`p-3 text-center text-xs ${
-                                          isLight ? 'text-slate-500' : 'text-slate-400'
+                                      {quickAddSearch.trim().length > 0 && (
+                                        <div className={`border divide-y rounded-xl max-h-56 overflow-y-auto shadow-lg ${
+                                          isLight
+                                            ? 'bg-white border-slate-200 divide-slate-100'
+                                            : 'bg-slate-900 border-slate-700 divide-slate-800'
                                         }`}>
-                                          &ldquo;{quickAddSearch}&rdquo; দিয়ে কোনো সৈনিক পাওয়া যায়নি
+                                          {quickAddCandidates.length > 0 ? (
+                                            quickAddCandidates.map(({ person, pKey, alreadyInDate }) => {
+                                              const isSavingThis = isQuickSavingKey === `${group.date}::${pKey}`;
+                                              return (
+                                                <button
+                                                  key={pKey}
+                                                  type="button"
+                                                  disabled={alreadyInDate || isSavingThis}
+                                                  onClick={() => handleQuickAddSoldierToDate(person, group.date)}
+                                                  className={`w-full p-2.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                                                    alreadyInDate
+                                                      ? isLight
+                                                        ? 'bg-slate-50 text-slate-400 cursor-default'
+                                                        : 'bg-slate-950/60 text-slate-500 cursor-default'
+                                                      : isLight
+                                                      ? 'hover:bg-emerald-50 text-slate-900 cursor-pointer'
+                                                      : 'hover:bg-slate-800 text-slate-200 cursor-pointer'
+                                                  }`}
+                                                >
+                                                  <div className="flex items-center gap-2 min-w-0">
+                                                    <span className={`font-mono font-bold shrink-0 ${
+                                                      isLight ? 'text-amber-700' : 'text-amber-400'
+                                                    }`}>
+                                                      {person.snkNo}
+                                                    </span>
+                                                    <RankBadge rank={person.rk} trade={person.trade} size="sm" />
+                                                    <span className="font-semibold truncate">{person.name}</span>
+                                                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
+                                                      isLight
+                                                        ? 'bg-slate-100 border-slate-200 text-slate-600'
+                                                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                                                    }`}>
+                                                      {person.battery}
+                                                    </span>
+                                                  </div>
+                                                  {alreadyInDate ? (
+                                                    <span className="text-[10px] font-mono text-emerald-500 inline-flex items-center gap-1 shrink-0">
+                                                      <CheckCircle2 className="w-3 h-3" />
+                                                      <span>যুক্ত আছে</span>
+                                                    </span>
+                                                  ) : (
+                                                    <span className="text-[10px] font-mono text-emerald-400 shrink-0">
+                                                      {isSavingThis ? 'যুক্ত হচ্ছে...' : '+ যুক্ত'}
+                                                    </span>
+                                                  )}
+                                                </button>
+                                              );
+                                            })
+                                          ) : (
+                                            <div className={`p-3 text-center text-xs ${
+                                              isLight ? 'text-slate-500' : 'text-slate-400'
+                                            }`}>
+                                              &ldquo;{quickAddSearch}&rdquo; দিয়ে কোনো সৈনিক পাওয়া যায়নি
+                                            </div>
+                                          )}
                                         </div>
                                       )}
                                     </div>
                                   )}
-                                </div>
-                              )}
 
-                              {/* Date Group Personnel List */}
-                              {!isCollapsed && (
-                                group.records.length === 0 ? (
-                                  <div className={`py-6 px-4 text-center text-xs ${
-                                    isLight ? 'text-slate-500' : 'text-slate-400'
-                                  }`}>
-                                    এই তারিখে এখনো কোনো সৈনিক যুক্ত হয়নি। উপরের <span className="font-semibold text-emerald-500">+ সৈনিক যুক্ত করুন</span> বাটনে ক্লিক করে নাম যুক্ত করুন।
-                                  </div>
-                                ) : (
-                                  <div className="overflow-x-auto">
-                                    <table className="w-full text-left text-xs border-collapse">
-                                      <thead>
-                                        <tr className={`border-b text-[11px] uppercase tracking-wider font-mono ${
-                                          isLight
-                                            ? 'border-slate-200 bg-slate-100/70 text-slate-700'
-                                            : 'border-slate-800 bg-slate-950/50 text-slate-400'
-                                        }`}>
-                                          <th className="py-2 px-3 w-10 text-center">#</th>
-                                          <th className="py-2 px-3">সেনা নং</th>
-                                          <th className="py-2 px-3">পদবি, ট্রেড ও নাম</th>
-                                          <th className="py-2 px-3">ব্যাটারী</th>
-                                          <th className="py-2 px-3 text-center">{selectedSpdMarchYear}-এ সম্পন্ন</th>
-                                          <th className="py-2 px-3 text-right">অ্যাকশন</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className={`divide-y ${
-                                        isLight
-                                          ? 'divide-slate-200 text-slate-800'
-                                          : 'divide-slate-800/60 text-slate-200'
+                                  {/* Date Group Personnel List */}
+                                  {!isCollapsed && (
+                                    group.records.length === 0 ? (
+                                      <div className={`py-6 px-4 text-center text-xs ${
+                                        isLight ? 'text-slate-500' : 'text-slate-400'
                                       }`}>
-                                        {group.records.map((item, idx) => {
-                                          const person = findPerson(item.snkNo, item.personnelId) || {
-                                            id: item.id,
-                                            snkNo: item.snkNo,
-                                            rk: item.rk,
-                                            trade: '-',
-                                            name: item.name,
-                                            battery: item.battery,
-                                            status: 'In Unit',
-                                            phone: '',
-                                          };
-                                          const spdMarchCount = spdMarchCountMap.get(getSoldierKey(item)) || 0;
-                                          return (
-                                            <tr
-                                              key={item.id || idx}
-                                              className={`transition-colors ${
-                                                isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
-                                              }`}
-                                            >
-                                              <td className={`py-2 px-3 text-center font-mono text-[11px] ${
-                                                isLight ? 'text-slate-400' : 'text-slate-500'
-                                              }`}>
-                                                {idx + 1}
-                                              </td>
-                                              <td className={`py-2 px-3 font-mono font-bold ${
-                                                isLight ? 'text-sky-700' : 'text-sky-400'
-                                              }`}>
-                                                {item.snkNo}
-                                              </td>
-                                              <td className="py-2 px-3">
-                                                <div className="flex items-center gap-2">
-                                                  <RankBadge rank={item.rk} trade={person.trade} size="sm" />
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => onViewDossier(person)}
-                                                    className={`font-medium hover:text-emerald-500 hover:underline cursor-pointer text-left transition-colors ${
-                                                      isLight ? 'text-slate-900' : 'text-white'
-                                                    }`}
-                                                    title="ক্লিক করে ডসিয়ার দেখুন"
-                                                  >
-                                                    {item.name}
-                                                  </button>
-                                                </div>
-                                              </td>
-                                              <td className={`py-2 px-3 font-mono ${
-                                                isLight ? 'text-slate-700' : 'text-slate-300'
-                                              }`}>
-                                                {item.battery}
-                                              </td>
-                                              <td className="py-2 px-3 text-center">
-                                                <span
-                                                  className={`inline-block font-mono text-[11px] font-bold px-2 py-0.5 rounded border ${
-                                                    spdMarchCount >= 4
-                                                      ? isLight
-                                                        ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                                        : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                                      : spdMarchCount === 3
-                                                      ? isLight
-                                                        ? 'bg-violet-50 text-violet-800 border-violet-300'
-                                                        : 'bg-violet-500/15 text-violet-300 border-violet-500/30'
-                                                      : spdMarchCount === 2
-                                                      ? isLight
-                                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                                      : spdMarchCount === 1
-                                                      ? isLight
-                                                        ? 'bg-sky-50 text-sky-800 border-sky-300'
-                                                        : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                                                      : isLight
-                                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                                        এই তারিখে এখনো কোনো সৈনিক যুক্ত হয়নি। উপরের <span className="font-semibold text-emerald-500">+ সৈনিক যুক্ত করুন</span> বাটনে ক্লিক করে নাম যুক্ত করুন।
+                                      </div>
+                                    ) : (
+                                      <div className="overflow-x-auto">
+                                        <table className="w-full text-left text-xs border-collapse">
+                                          <thead>
+                                            <tr className={`border-b text-[11px] uppercase tracking-wider font-mono ${
+                                              isLight
+                                                ? 'border-slate-200 bg-slate-100/70 text-slate-700'
+                                                : 'border-slate-800 bg-slate-950/50 text-slate-400'
+                                            }`}>
+                                              <th className="py-2 px-3 w-10 text-center">#</th>
+                                              <th className="py-2 px-3">সেনা নং</th>
+                                              <th className="py-2 px-3">পদবি, ট্রেড ও নাম</th>
+                                              <th className="py-2 px-3">ব্যাটারী</th>
+                                              <th className="py-2 px-3 text-center">{selectedSpdMarchYear}-এ সম্পন্ন</th>
+                                              <th className="py-2 px-3">মন্তব্য (Remarks)</th>
+                                              <th className="py-2 px-3 text-right">অ্যাকশন</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody className={`divide-y ${
+                                            isLight
+                                              ? 'divide-slate-200 text-slate-800'
+                                              : 'divide-slate-800/60 text-slate-200'
+                                          }`}>
+                                            {group.records.map((item, idx) => {
+                                              const person = findPerson(item.snkNo, item.personnelId) || {
+                                                id: item.id,
+                                                snkNo: item.snkNo,
+                                                rk: item.rk,
+                                                trade: '-',
+                                                name: item.name,
+                                                battery: item.battery,
+                                                status: 'In Unit',
+                                                phone: '',
+                                              };
+                                              const spdMarchCount = spdMarchCountMap.get(getSoldierKey(item)) || 0;
+                                              return (
+                                                <tr
+                                                  key={item.id || idx}
+                                                  className={`transition-colors ${
+                                                    isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
                                                   }`}
                                                 >
-                                                  {spdMarchCount === 1
-                                                    ? 'একবার (১)'
-                                                    : spdMarchCount === 2
-                                                    ? 'দুইবার (২)'
-                                                    : spdMarchCount === 3
-                                                    ? 'তিনবার (৩)'
-                                                    : spdMarchCount === 4
-                                                    ? 'চারবার (৪)'
-                                                    : `${spdMarchCount} বার`}
-                                                </span>
-                                              </td>
-                                              <td className="py-2 px-3 text-right">
-                                                {!isGuest ? (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteRecord(item.id, item.name)}
-                                                    className={`p-1.5 rounded transition-colors cursor-pointer ${
-                                                      isLight
-                                                        ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
-                                                        : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
-                                                    }`}
-                                                    title="এই তারিখ গ্রুপ থেকে বাদ দিন"
-                                                  >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                  </button>
-                                                ) : (
-                                                  <span className="text-[11px] text-slate-500">-</span>
-                                                )}
-                                              </td>
-                                            </tr>
-                                          );
-                                        })}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                )
-                              )}
-                            </div>
-                          );
-                        })
+                                                  <td className={`py-2 px-3 text-center font-mono text-[11px] ${
+                                                    isLight ? 'text-slate-400' : 'text-slate-500'
+                                                  }`}>
+                                                    {idx + 1}
+                                                  </td>
+                                                  <td className={`py-2 px-3 font-mono font-bold ${
+                                                    isLight ? 'text-sky-700' : 'text-sky-400'
+                                                  }`}>
+                                                    {item.snkNo}
+                                                  </td>
+                                                  <td className="py-2 px-3">
+                                                    <div className="flex items-center gap-2">
+                                                      <RankBadge rank={item.rk} trade={person.trade} size="sm" />
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => onViewDossier(person)}
+                                                        className={`font-medium hover:text-emerald-500 hover:underline cursor-pointer text-left transition-colors ${
+                                                          isLight ? 'text-slate-900' : 'text-white'
+                                                        }`}
+                                                        title="ক্লিক করে ডসিয়ার দেখুন"
+                                                      >
+                                                        {item.name}
+                                                      </button>
+                                                    </div>
+                                                  </td>
+                                                  <td className={`py-2 px-3 font-mono ${
+                                                    isLight ? 'text-slate-700' : 'text-slate-300'
+                                                  }`}>
+                                                    {item.battery}
+                                                  </td>
+                                                  <td className="py-2 px-3 text-center">
+                                                    <span
+                                                      className={`inline-block font-mono text-[11px] font-bold px-2 py-0.5 rounded border ${
+                                                        spdMarchCount >= 4
+                                                          ? isLight
+                                                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                                          : spdMarchCount === 3
+                                                          ? isLight
+                                                            ? 'bg-violet-50 text-violet-800 border-violet-300'
+                                                            : 'bg-violet-500/15 text-violet-300 border-violet-500/30'
+                                                          : spdMarchCount === 2
+                                                          ? isLight
+                                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                                          : spdMarchCount === 1
+                                                          ? isLight
+                                                            ? 'bg-sky-50 text-sky-800 border-sky-300'
+                                                            : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                                          : isLight
+                                                          ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                                          : 'bg-slate-800 text-slate-400 border-slate-700'
+                                                      }`}
+                                                    >
+                                                      {spdMarchCount === 1
+                                                        ? 'একবার (১)'
+                                                        : spdMarchCount === 2
+                                                        ? 'দুইবার (২)'
+                                                        : spdMarchCount === 3
+                                                        ? 'তিনবার (৩)'
+                                                        : spdMarchCount === 4
+                                                        ? 'চারবার (৪)'
+                                                        : `${spdMarchCount} বার`}
+                                                    </span>
+                                                  </td>
+                                                  <td className="py-2 px-3">
+                                                    <InlineRemarksCell
+                                                      value={item.remarks || ''}
+                                                      onSave={(val) => handleQuickSaveTrgRecordRemarks(item, val)}
+                                                      isLight={isLight}
+                                                      readOnly={isGuest}
+                                                      placeholder="+ মন্তব্য"
+                                                      minWidthClass="w-32 sm:w-40"
+                                                    />
+                                                  </td>
+                                                  <td className="py-2 px-3 text-right">
+                                                    {!isGuest ? (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteRecord(item.id, item.name)}
+                                                        className={`p-1.5 rounded transition-colors cursor-pointer ${
+                                                          isLight
+                                                            ? 'hover:bg-rose-100 text-slate-400 hover:text-rose-600'
+                                                            : 'hover:bg-rose-500/20 text-slate-500 hover:text-rose-400'
+                                                        }`}
+                                                        title="এই তারিখ গ্রুপ থেকে বাদ দিন"
+                                                      >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                      </button>
+                                                    ) : (
+                                                      <span className="text-[11px] text-slate-500">-</span>
+                                                    )}
+                                                  </td>
+                                                </tr>
+                                              );
+                                            })}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    )
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
                       )}
-                    </div>
+                    </>
                   )}
                 </div>
               );
@@ -8761,17 +11038,26 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         </span>
                                       </td>
                                       <td className="py-2 px-3 text-center">
-                                        {entry.remarksBn ? (
-                                          <span className={`inline-block px-2 py-0.5 rounded text-[11px] border ${
-                                            isLight
-                                              ? 'bg-slate-100 text-slate-700 border-slate-200'
-                                              : 'bg-slate-800 text-slate-300 border-slate-700'
-                                          }`}>
-                                            {entry.remarksBn}
-                                          </span>
-                                        ) : (
-                                          <span className="text-slate-400">—</span>
-                                        )}
+                                        <InlineRemarksCell
+                                          value={entry.remarksBn || ''}
+                                          onSave={async (val) => {
+                                            const nextList = activeRetState.nonAttended.map((na) =>
+                                              na.id === entry.id ? { ...na, remarksBn: val } : na
+                                            );
+                                            await persistRetYearState(
+                                              {
+                                                ...activeRetState,
+                                                nonAttended: nextList,
+                                              },
+                                              'মন্তব্য সংরক্ষণ করা হয়েছে।'
+                                            );
+                                          }}
+                                          isLight={isLight}
+                                          readOnly={isGuest}
+                                          placeholder="+ মন্তব্য"
+                                          align="center"
+                                          minWidthClass="w-28 sm:w-36"
+                                        />
                                       </td>
                                       {!isGuest && (
                                         <td className="py-2 px-3 text-right whitespace-nowrap">
@@ -9100,6 +11386,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
                                 <th className="py-2.5 px-3 text-center">অবস্থান / বিবরণ</th>
                                 <th className="py-2.5 px-3 text-center">ক্যাটাগরী</th>
+                                <th className="py-2.5 px-3">মন্তব্য (Remarks)</th>
                                 <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                               </tr>
                             </thead>
@@ -9109,7 +11396,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               {retCategoryNominalData.items.length === 0 ? (
                                 <tr>
                                   <td
-                                    colSpan={8}
+                                    colSpan={9}
                                     className={`py-10 text-center text-xs space-y-1 ${
                                       isLight ? 'text-slate-500' : 'text-slate-400'
                                     }`}
@@ -9191,6 +11478,20 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       }`}>
                                         {item.categoryLabel}
                                       </span>
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      <InlineRemarksCell
+                                        value={
+                                          item.person
+                                            ? item.person.remarks || item.person.rmk || item.remarks || ''
+                                            : item.remarks || ''
+                                        }
+                                        onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val)}
+                                        isLight={isLight}
+                                        readOnly={isGuest || !item.person}
+                                        placeholder="+ মন্তব্য"
+                                        minWidthClass="w-32 sm:w-40"
+                                      />
                                     </td>
                                     <td className="py-2 px-3 text-right whitespace-nowrap">
                                       <div className="inline-flex items-center gap-1">
@@ -9377,6 +11678,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                               <th className="py-2.5 px-3">ব্যাটারী</th>
                               <th className="py-2.5 px-3">অবস্থা ({selectedRetYear})</th>
+                              <th className="py-2.5 px-3">মন্তব্য (Remarks)</th>
                               <th className="py-2.5 px-3 text-right">ফলাফল যুক্ত করুন</th>
                             </tr>
                           </thead>
@@ -9433,6 +11735,16 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     }`}>
                                       Not Appeared
                                     </span>
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <InlineRemarksCell
+                                      value={person.remarks || person.rmk || ''}
+                                      onSave={(val) => handleQuickSavePersonTrgRemarks(person, val)}
+                                      isLight={isLight}
+                                      readOnly={isGuest}
+                                      placeholder="+ মন্তব্য"
+                                      minWidthClass="w-32 sm:w-40"
+                                    />
                                   </td>
                                   <td className="py-2.5 px-3 text-right">
                                     {!isGuest ? (
@@ -9837,6 +12149,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       <th className="py-2 px-3">পদবি, ট্রেড ও নাম</th>
                                       <th className="py-2 px-3">ব্যাটারী</th>
                                       <th className="py-2 px-3">ফলাফল (Pass / Fail)</th>
+                                      <th className="py-2 px-3">মন্তব্য (Remarks)</th>
                                       <th className="py-2 px-3 text-right">অ্যাকশন</th>
                                     </tr>
                                   </thead>
@@ -9915,6 +12228,16 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                                 <span>Passed</span>
                                               </span>
                                             )}
+                                          </td>
+                                          <td className="py-2 px-3">
+                                            <InlineRemarksCell
+                                              value={item.remarks || ''}
+                                              onSave={(val) => handleQuickSaveTrgRecordRemarks(item, val)}
+                                              isLight={isLight}
+                                              readOnly={isGuest}
+                                              placeholder="+ মন্তব্য"
+                                              minWidthClass="w-32 sm:w-40"
+                                            />
                                           </td>
                                           <td className="py-2 px-3 text-right">
                                             {!isGuest ? (
@@ -11474,6 +13797,202 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         </div>
       )}
 
+      {/* ==================== ADD SPD MARCH NOT ATTENDED MODAL ==================== */}
+      {isSpdMarchNaModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className={`border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden ${
+            isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+          }`}>
+            <div className={`px-5 py-3.5 border-b flex items-center justify-between ${
+              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+            }`}>
+              <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                স্প্রীড মার্চ অনুপস্থিত তালিকায় সদস্য যুক্ত করুন
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsSpdMarchNaModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewSpdMarchNa} className="p-4 space-y-3 text-xs">
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  সার্ভিস ডাটাবেজ থেকে খুঁজুন (ঐচ্ছিক)
+                </label>
+                <input
+                  type="text"
+                  placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
+                  value={spdMarchNaSoldierSearch}
+                  onChange={(e) => setSpdMarchNaSoldierSearch(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-lg border focus:outline-none focus:border-amber-500 ${
+                    isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                      : 'bg-slate-950 border-slate-800 text-white placeholder-slate-500'
+                  }`}
+                />
+                {spdMarchNaSoldierSearch.trim().length > 0 && (
+                  <div className={`mt-1.5 max-h-36 overflow-y-auto rounded-lg border divide-y ${
+                    isLight ? 'bg-white border-slate-200 divide-slate-100' : 'bg-slate-950 border-slate-800 divide-slate-800'
+                  }`}>
+                    {personnelList
+                      .filter((p) => {
+                        const q = spdMarchNaSoldierSearch.toLowerCase().trim();
+                        return (
+                          (p.snkNo || '').toLowerCase().includes(q) ||
+                          (p.name || '').toLowerCase().includes(q) ||
+                          (p.battery || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 12)
+                      .map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            handlePickPersonnelForSpdMarchNa(p);
+                            setSpdMarchNaSoldierSearch('');
+                          }}
+                          className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 cursor-pointer ${
+                            isLight ? 'hover:bg-amber-50 text-slate-800' : 'hover:bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          <span className="truncate">
+                            <span className="font-mono font-bold text-amber-500">{p.snkNo}</span> — {p.rk} {p.name}
+                          </span>
+                          <span className="text-[10px] font-mono opacity-75 shrink-0">{p.battery}</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    পদবী (বাংলায়) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={spdMarchNaFormRankTradeBn}
+                    onChange={(e) => setSpdMarchNaFormRankTradeBn(e.target.value)}
+                    placeholder="যেমন: ল্যাঃ কর্পোঃ (ওসিইউ)"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    ব্যাটারী *
+                  </label>
+                  <select
+                    value={spdMarchNaFormBattery}
+                    onChange={(e) => setSpdMarchNaFormBattery(e.target.value as SpdMarchBatteryKey)}
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  >
+                    {SPD_MARCH_BATTERY_ORDER.map((b) => (
+                      <option key={b} value={b}>
+                        {getSpdBanglaBattery(b)} ({b})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  নাম (বাংলায়) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={spdMarchNaFormNameBn}
+                  onChange={(e) => setSpdMarchNaFormNameBn(e.target.value)}
+                  placeholder="যেমন: মোঃ খায়রুল ইসলাম"
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                  }`}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    না করার কারন
+                  </label>
+                  <input
+                    type="text"
+                    value={spdMarchNaFormReasonBn}
+                    onChange={(e) => setSpdMarchNaFormReasonBn(e.target.value)}
+                    placeholder="যেমন: পায়ে সমস্যা / এ্যাথলেটিক্স"
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    অবস্থান *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={spdMarchNaFormLocationBn}
+                    onChange={(e) => setSpdMarchNaFormLocationBn(e.target.value)}
+                    placeholder="হাজির / এফডিএমএন / পিলিভ..."
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className={`block font-medium mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  মন্তব্য
+                </label>
+                <input
+                  type="text"
+                  value={spdMarchNaFormRemarksBn}
+                  onChange={(e) => setSpdMarchNaFormRemarksBn(e.target.value)}
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
+                  }`}
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSpdMarchNaModalOpen(false)}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-semibold cursor-pointer shadow-sm"
+                >
+                  {isSaving ? 'সংরক্ষণ হচ্ছে...' : 'তালিকায় যুক্ত করুন'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* ==================== OFFICIAL RET STATE PRINT SHEET ==================== */}
       <RetStatePrintSheet
         isOpen={isRetPrintOpen}
@@ -11493,6 +14012,17 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           isEditingIpftMatrix
             ? { ...activeIpftState, date: draftIpftDate, rows: draftIpftRows }
             : activeIpftState
+        }
+      />
+
+      {/* ==================== OFFICIAL SPEED MARCH STATE PRINT SHEET ==================== */}
+      <SpdMarchStatePrintSheet
+        isOpen={isSpdMarchPrintOpen}
+        onClose={() => setIsSpdMarchPrintOpen(false)}
+        state={
+          isEditingSpdMarchMatrix
+            ? { ...activeSpdMarchState, date: draftSpdMarchDate, rows: draftSpdMarchRows }
+            : activeSpdMarchState
         }
       />
     </div>

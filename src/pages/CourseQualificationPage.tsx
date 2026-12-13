@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import { Battery, Personnel, normalizeBattery, matchesBatteryFilter, formatRankTradeName } from '../types';
 import { RankBadge } from '../components/common/RankBadge';
 import { StatusBadge } from '../components/common/StatusBadge';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import {
   COURSE_DEFINITIONS,
   CourseDefinition,
@@ -67,6 +68,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
     ranksList,
     assignOutOfUnit,
     cancelOutOfUnit,
+    updatePersonnel,
   } = useApp();
   const isLight = theme === 'light';
 
@@ -546,6 +548,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
         location: cr.location,
         grade: cr.grade,
         authority: cr.authority,
+        remarks: cr.remarks,
       };
     });
 
@@ -1954,7 +1957,8 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         <th className="py-2.5 px-3">ব্যাটারী</th>
                         <th className="py-2.5 px-3">চলমান কোর্স / ক্যাডার ও স্থান</th>
                         <th className="py-2.5 px-3">তারিখ / সময়কাল</th>
-                        <th className="py-2.5 px-3">অথরিটি / মন্তব্য</th>
+                        <th className="py-2.5 px-3">অথরিটি</th>
+                        <th className="py-2.5 px-3 min-w-[160px]">মন্তব্য (Remarks)</th>
                         <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                       </tr>
                     </thead>
@@ -2015,26 +2019,26 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                 </div>
                               </td>
                               <td className="py-1.5 px-2">
-                                <div className="flex flex-col gap-1 min-w-[130px]">
-                                  <input
-                                    type="text"
-                                    value={inlineRunningAuthority}
-                                    onChange={(e) => setInlineRunningAuthority(e.target.value)}
-                                    placeholder="অথরিটি"
-                                    className={`border border-amber-500 rounded px-2 py-0.5 text-[11px] ${
-                                      isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
-                                    }`}
-                                  />
-                                  <input
-                                    type="text"
-                                    value={inlineRunningRemarks}
-                                    onChange={(e) => setInlineRunningRemarks(e.target.value)}
-                                    placeholder="মন্তব্য"
-                                    className={`border border-amber-500 rounded px-2 py-0.5 text-[11px] ${
-                                      isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
-                                    }`}
-                                  />
-                                </div>
+                                <input
+                                  type="text"
+                                  value={inlineRunningAuthority}
+                                  onChange={(e) => setInlineRunningAuthority(e.target.value)}
+                                  placeholder="অথরিটি"
+                                  className={`w-full min-w-[120px] border border-amber-500 rounded px-2 py-1 text-[11px] ${
+                                    isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                  }`}
+                                />
+                              </td>
+                              <td className="py-1.5 px-2">
+                                <input
+                                  type="text"
+                                  value={inlineRunningRemarks}
+                                  onChange={(e) => setInlineRunningRemarks(e.target.value)}
+                                  placeholder="মন্তব্য"
+                                  className={`w-full min-w-[130px] border border-amber-500 rounded px-2 py-1 text-[11px] ${
+                                    isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+                                  }`}
+                                />
                               </td>
                               <td className="py-1.5 px-3 text-right whitespace-nowrap">
                                 <div className="flex items-center justify-end gap-1">
@@ -2118,8 +2122,23 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                 <span>{item.scheduleText || 'চলমান'}</span>
                               </span>
                             </td>
-                            <td className={`py-2.5 px-3 text-[11px] max-w-[180px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                              {[item.authority, item.remarks].filter(Boolean).join(' • ') || '—'}
+                            <td className={`py-2.5 px-3 text-[11px] max-w-[150px] truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                              {item.authority || '—'}
+                            </td>
+                            <td className="py-2 px-3">
+                              <InlineRemarksCell
+                                value={item.remarks || p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                                isLight={isLight}
+                                readOnly={isGuest}
+                                onSave={(val) => {
+                                  updatePersonnel(p.id, {
+                                    outOfUnitRemarks: val || undefined,
+                                    remarks: val || undefined,
+                                    rmk: val || undefined,
+                                  });
+                                  showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                                }}
+                              />
                             </td>
                             <td className="py-2.5 px-3 text-right whitespace-nowrap">
                               {!isGuest ? (
@@ -2665,14 +2684,26 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         </td>
 
                         {/* Remarks */}
-                        <td className={`py-2.5 px-3 text-[11px] max-w-[200px] ${
-                          isRetired
-                            ? isLight ? 'text-rose-700 font-medium' : 'text-rose-300 font-medium'
-                            : isLight ? 'text-slate-600' : 'text-slate-400'
-                        }`}>
-                          <span className="block truncate" title={item.remarks || ''}>
-                            {item.remarks || '—'}
-                          </span>
+                        <td className="py-2 px-3">
+                          <InlineRemarksCell
+                            value={item.remarks || ''}
+                            isLight={isLight}
+                            readOnly={isGuest}
+                            onSave={async (val) => {
+                              const updatedRecord: CourseQualificationRecord = {
+                                ...item,
+                                remarks: val,
+                              };
+                              const res = await upsertCourseCadreToSupabase(updatedRecord);
+                              if (!res.success) {
+                                if (res.tableMissing) setTableMissing(true);
+                                showNotification(`Supabase সংরক্ষণ ব্যর্থ: ${res.error || 'course_cadre টেবিল তৈরি করুন'}`);
+                                return;
+                              }
+                              setCourseRecords((prev) => prev.map((r) => (r.id === item.id ? updatedRecord : r)));
+                              showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                            }}
+                          />
                         </td>
 
                         {/* Action buttons */}

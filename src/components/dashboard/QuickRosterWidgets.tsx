@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Battery, Personnel, matchesBatteryFilter } from '../../types';
 import { RankBadge } from '../common/RankBadge';
 import { StatusBadge } from '../common/StatusBadge';
+import { InlineRemarksCell } from '../common/InlineRemarksCell';
 import {
   Award,
   Crown,
@@ -333,7 +334,7 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
   onRosterToggled,
   externalActiveView,
 }) => {
-  const { personnelList, usersList, dutyRoster, paradeDutyAssignments, selectedParadeDate, theme } = useApp();
+  const { personnelList, usersList, dutyRoster, paradeDutyAssignments, selectedParadeDate, updatePersonnel, showNotification, isGuest, theme } = useApp();
   const isLight = theme === 'light';
 
   const [activeRosterView, setActiveRosterView] = useState<'appointments' | 'rp' | null>(null);
@@ -1102,6 +1103,7 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                       <th className="py-2.5 px-3">ব্যাটারী</th>
                       <th className="py-2.5 px-3">বর্তমান প্যারেড স্টেটাস</th>
                       <th className="py-2.5 px-3">যোগাযোগ</th>
+                      <th className="py-2.5 px-3 min-w-[150px]">মন্তব্য (Remarks)</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'}`}>
@@ -1183,6 +1185,23 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                               <span className={isLight ? 'text-slate-400' : 'text-slate-600'}>—</span>
                             )}
                           </td>
+
+                          {/* Remarks */}
+                          <td className="py-2 px-3">
+                            <InlineRemarksCell
+                              value={person?.remarks || person?.rmk || ''}
+                              isLight={isLight}
+                              readOnly={isGuest || !person}
+                              onSave={(val) => {
+                                if (!person) return;
+                                updatePersonnel(person.id, {
+                                  remarks: val || undefined,
+                                  rmk: val || undefined,
+                                });
+                                showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                              }}
+                            />
+                          </td>
                         </tr>
                       );
                     })}
@@ -1210,6 +1229,7 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                       <th className="py-2.5 px-3">শিফট / সময়সূচী</th>
                       <th className="py-2.5 px-3">ডিউটি লোকেশন</th>
                       <th className="py-2.5 px-3">স্টেটাস</th>
+                      <th className="py-2.5 px-3 min-w-[150px]">মন্তব্য (Remarks)</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800/60 text-slate-200'}`}>
@@ -1298,6 +1318,23 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                           {/* Status */}
                           <td className="py-2.5 px-3">
                             <StatusBadge status={item.status} details={item.statusDetails} size="sm" />
+                          </td>
+
+                          {/* Remarks */}
+                          <td className="py-2 px-3">
+                            <InlineRemarksCell
+                              value={person?.remarks || person?.rmk || ''}
+                              isLight={isLight}
+                              readOnly={isGuest || !person}
+                              onSave={(val) => {
+                                if (!person) return;
+                                updatePersonnel(person.id, {
+                                  remarks: val || undefined,
+                                  rmk: val || undefined,
+                                });
+                                showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
+                              }}
+                            />
                           </td>
                         </tr>
                       );

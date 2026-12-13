@@ -4,6 +4,7 @@ import { CustomTeam, Personnel, Battery, normalizeBattery, matchesBatteryFilter 
 import { sortBySeniority } from '../utils/seniorityUtils';
 import { RankBadge } from '../components/common/RankBadge';
 import { StatusBadge } from '../components/common/StatusBadge';
+import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import {
   Users,
   Plus,
@@ -260,6 +261,7 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
           battery: (normalizeBattery(live?.battery || m.battery || 'HQ Bty') || m.battery) as Battery,
           trade: live?.trade || m.trade || '-',
           status: live?.status || m.status || 'Archived',
+          remarks: team.memberRemarks?.[live?.id || m.id] ?? team.memberRemarks?.[m.snkNo] ?? m.remarks ?? live?.remarks ?? live?.rmk ?? '',
           livePerson: live,
         };
       });
@@ -277,6 +279,7 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
       battery: (normalizeBattery(p.battery || 'HQ Bty') || p.battery) as Battery,
       trade: p.trade || '-',
       status: p.status || 'In Unit',
+      remarks: team.memberRemarks?.[p.id] ?? team.memberRemarks?.[p.snkNo] ?? p.remarks ?? p.rmk ?? '',
       livePerson: p,
     }));
   };
@@ -1339,6 +1342,7 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
                         <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                         <th className="py-2.5 px-3">ব্যাটারী</th>
                         <th className="py-2.5 px-3">বর্তমান স্টেটাস</th>
+                        <th className="py-2.5 px-3 min-w-[160px]">মন্তব্য (Remarks)</th>
                         {!activeTeamRecord.isDeleted && !isGuest && (
                           <th className="py-2.5 px-3 text-right print:hidden">অ্যাকশন</th>
                         )}
@@ -1426,6 +1430,21 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
                                 outOfUnitCategory={personObj.outOfUnitCategory}
                                 details={liveLocationDetails}
                                 size="sm"
+                              />
+                            </td>
+                            <td className="py-2 px-3">
+                              <InlineRemarksCell
+                                value={m.remarks || ''}
+                                isLight={isLight}
+                                readOnly={Boolean(activeTeamRecord.isDeleted) || isGuest}
+                                onSave={(val) => {
+                                  const nextRemarks = {
+                                    ...(activeTeamRecord.memberRemarks || {}),
+                                    [m.id]: val,
+                                  };
+                                  if (!val) delete nextRemarks[m.id];
+                                  updateCustomTeam(activeTeamRecord.id, { memberRemarks: nextRemarks });
+                                }}
                               />
                             </td>
                             {!activeTeamRecord.isDeleted && !isGuest && (
