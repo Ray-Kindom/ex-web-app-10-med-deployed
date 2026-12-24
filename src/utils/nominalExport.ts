@@ -616,3 +616,213 @@ export const exportCourseRosterToPdf = (
   doc.save(`10MedRegt_${cleanCourse || 'Course'}${cleanBty}_${getTimestamp()}.pdf`);
 };
 
+export interface OutOfUnitExportItem {
+  snkNo: string;
+  rk: string;
+  trade?: string;
+  name: string;
+  battery: string;
+  category: string;
+  location: string;
+  dates: string;
+  duration: string;
+  authority: string;
+  remarks: string;
+}
+
+export const exportOutOfUnitToPdf = (
+  items: OutOfUnitExportItem[],
+  options: {
+    categoryLabel: string;
+    categoryId: string;
+    batteryFilter?: string;
+    searchQuery?: string;
+  }
+) => {
+  const doc = new jsPDF('landscape', 'pt', 'a4');
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timeStr = now.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+
+  // Document Header
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(15, 23, 42);
+  doc.text('10 MEDIUM REGIMENT ARTILLERY', pageWidth / 2, 30, { align: 'center' });
+
+  doc.setFontSize(10.5);
+  doc.setTextColor(5, 150, 105); // Emerald 600
+  doc.text(
+    `OUT OF UNIT NOMINAL ROLL — ${options.categoryLabel.toUpperCase()}`,
+    pageWidth / 2,
+    45,
+    { align: 'center' }
+  );
+
+  // Criteria Box
+  const criteriaParts: string[] = [`Category: ${options.categoryLabel}`];
+  criteriaParts.push(
+    options.batteryFilter && options.batteryFilter !== 'All'
+      ? `Battery: ${options.batteryFilter}`
+      : 'Battery: All'
+  );
+  if (options.searchQuery?.trim()) {
+    criteriaParts.push(`Search: "${options.searchQuery.trim()}"`);
+  }
+  criteriaParts.push(`Total: ${items.length}`);
+
+  doc.setDrawColor(167, 243, 208);
+  doc.setFillColor(236, 253, 245);
+  doc.roundedRect(28, 54, pageWidth - 56, 24, 3, 3, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(6, 78, 59);
+  doc.text(criteriaParts.join('   |   '), 36, 69);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Generated: ${dateStr} at ${timeStr} hrs`, pageWidth - 36, 69, { align: 'right' });
+
+  const tableRows = items.map((item, idx) => [
+    String(idx + 1),
+    item.snkNo || '-',
+    formatRankTradeName(item.rk, item.trade || '', item.name),
+    item.battery || '-',
+    item.category || '-',
+    item.location || '-',
+    item.dates || '-',
+    item.duration || '-',
+    item.authority || '-',
+    item.remarks || '-',
+  ]);
+
+  autoTable(doc, {
+    startY: 86,
+    head: [
+      [
+        'SL',
+        'ARMY NO',
+        'RANK, TRADE & NAME',
+        'BTY',
+        'CAT',
+        'LOCATION / DETAILS',
+        'DATES (DD-MM-YYYY)',
+        'DURATION',
+        'AUTHORITY',
+        'REMARKS',
+      ],
+    ],
+    body: tableRows,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.5,
+      cellPadding: 3.5,
+      font: 'helvetica',
+      textColor: [15, 23, 42],
+      lineColor: [203, 213, 225],
+      lineWidth: 0.5,
+    },
+    headStyles: {
+      fillColor: [5, 150, 105], // Emerald 600
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 7.5,
+      halign: 'center',
+    },
+    columnStyles: {
+      0: { cellWidth: 22, halign: 'center' },
+      1: { cellWidth: 56, halign: 'center', fontStyle: 'bold' },
+      2: { cellWidth: 152, fontStyle: 'bold' },
+      3: { cellWidth: 42, halign: 'center' },
+      4: { cellWidth: 42, halign: 'center', fontStyle: 'bold' },
+      5: { cellWidth: 130 },
+      6: { cellWidth: 102, halign: 'center' },
+      7: { cellWidth: 68, halign: 'center' },
+      8: { cellWidth: 86 },
+      9: { cellWidth: 86 },
+    },
+    alternateRowStyles: {
+      fillColor: [248, 250, 252],
+    },
+    margin: { left: 28, right: 28, bottom: 56, top: 28 },
+    didDrawPage: (data) => {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(
+        `Page ${data.pageNumber} • 10 Medium Regiment Artillery • Out Of Unit Nominal Roll (${options.categoryLabel})`,
+        pageWidth / 2,
+        pageHeight - 16,
+        { align: 'center' }
+      );
+    },
+  });
+
+  let finalY = ((doc as any).lastAutoTable?.finalY || 110) + 14;
+  if (!options.batteryFilter || options.batteryFilter === 'All') {
+    const btyCounts: Record<string, number> = {
+      'HQ Bty': 0,
+      'P Bty': 0,
+      'Q Bty': 0,
+      'R Bty': 0,
+      EME: 0,
+    };
+    items.forEach((it) => {
+      const norm = normalizeBattery(it.battery);
+      if (btyCounts[norm] !== undefined) btyCounts[norm]++;
+    });
+
+    if (finalY + 72 > pageHeight - 28) {
+      doc.addPage();
+      finalY = 40;
+    }
+
+    doc.setDrawColor(203, 213, 225);
+    doc.setFillColor(241, 245, 249);
+    doc.roundedRect(28, finalY, pageWidth - 56, 24, 3, 3, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(30, 41, 59);
+    doc.text(
+      `BATTERY SUMMARY:   Total: ${items.length}   |   HQ: ${btyCounts['HQ Bty']}   |   P: ${btyCounts['P Bty']}   |   Q: ${btyCounts['Q Bty']}   |   R: ${btyCounts['R Bty']}   |   EME: ${btyCounts.EME}`,
+      36,
+      finalY + 15
+    );
+    finalY += 38;
+  } else if (finalY + 46 > pageHeight - 28) {
+    doc.addPage();
+    finalY = 40;
+  }
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+
+  doc.text('_________________________', 28, finalY + 16);
+  doc.text('Prepared by (RHM / Clk)', 28, finalY + 28);
+
+  doc.text('_________________________', pageWidth / 2, finalY + 16, { align: 'center' });
+  doc.text('Checked by (RSM)', pageWidth / 2, finalY + 28, { align: 'center' });
+
+  doc.text('_________________________', pageWidth - 28, finalY + 16, { align: 'right' });
+  doc.text('Adjutant / Commanding Officer', pageWidth - 28, finalY + 28, { align: 'right' });
+
+  const cleanCat = (options.categoryId || 'ALL').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const cleanBty =
+    options.batteryFilter && options.batteryFilter !== 'All'
+      ? `_${options.batteryFilter.replace(/\s+/g, '')}`
+      : '_AllBty';
+  doc.save(`10MedRegt_OutOfUnit_${cleanCat}${cleanBty}_${getTimestamp()}.pdf`);
+};

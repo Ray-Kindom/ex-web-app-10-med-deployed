@@ -1082,8 +1082,17 @@ export const getDisplayTrade = (rk?: string, trade?: string): string => {
   return cleanTrade;
 };
 
+export const formatPersonName = (name?: string): string => {
+  if (!name) return '';
+  return name
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .replace(/(^|[\s.\-'/(])([a-z])/g, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+};
+
 export const formatRankTradeName = (rk?: string, trade?: string, name?: string): string => {
   const displayTrade = getDisplayTrade(rk, trade);
-  return [(rk || '').trim(), displayTrade, (name || '').trim()].filter(Boolean).join(' ');
+  return [(rk || '').trim(), displayTrade, formatPersonName(name)].filter(Boolean).join(' ');
 };
 

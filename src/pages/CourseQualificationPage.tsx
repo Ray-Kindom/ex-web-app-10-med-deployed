@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { Battery, Personnel, normalizeBattery, matchesBatteryFilter, formatRankTradeName } from '../types';
+import { Battery, Personnel, normalizeBattery, matchesBatteryFilter, formatRankTradeName, formatPersonName } from '../types';
 import { RankBadge } from '../components/common/RankBadge';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
@@ -2449,7 +2449,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                             <div className="flex items-center gap-2">
                               <RankBadge rank={item.rk} trade={person.trade} size="sm" />
                               <span className={`font-medium ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                                {item.name}
+                                {formatPersonName(item.name)}
                               </span>
                             </div>
                           </td>
@@ -2617,7 +2617,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                               }`}
                               title={livePerson ? 'ক্লিক করে ডসিয়ার দেখুন' : 'রিটায়ার্ড / বর্তমান নমিনালে নেই'}
                             >
-                              {item.name}
+                              {formatPersonName(item.name)}
                             </button>
                           </div>
                         </td>

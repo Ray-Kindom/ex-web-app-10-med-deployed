@@ -5,6 +5,7 @@ import { QuickRosterWidgets } from '../components/dashboard/QuickRosterWidgets';
 import { ParadeStateSummaryGrid } from '../components/parade/ParadeStateSummaryGrid';
 import { PersonnelTable } from '../components/personnel/PersonnelTable';
 import { Battery, Personnel } from '../types';
+import { computeOutOfUnitDuration } from '../utils/dateUtils';
 import {
   Users,
   CheckCircle2,
@@ -687,7 +688,8 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                     <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                     <th className="py-2.5 px-2">ব্যাটারি</th>
                     <th className="py-2.5 px-3">অবস্থান / বিবরণ</th>
-                    <th className="py-2.5 px-3">তারিখ / মেয়াদ</th>
+                    <th className="py-2.5 px-3">তারিখ (দিন-মাস-বছর)</th>
+                    <th className="py-2.5 px-2 whitespace-nowrap w-[104px] text-center">সময়কাল</th>
                     <th className="py-2.5 px-3">কর্তৃপক্ষ</th>
                     <th className="py-2.5 px-3 min-w-[160px]">মন্তব্য (Remarks)</th>
                   </tr>
@@ -720,6 +722,7 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                       p.comdTo;
                     const auth = p.outOfUnitAuthority || p.authority || p.comdAuthority;
                     const rem = p.outOfUnitRemarks || p.remarks || p.rmk || p.diagnosis;
+                    const durInfo = computeOutOfUnitDuration(startDate, endDate, p.admissionDate);
 
                     return (
                       <tr key={p.id} className={`transition-colors ${isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/50'}`}>
@@ -751,18 +754,26 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                         <td className={`py-2.5 px-3 font-sans max-w-xs truncate ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
                           <span className={`font-semibold ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>{loc}</span>
                         </td>
-                        <td className={`py-2.5 px-3 text-[11px] whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                          {startDate || endDate ? (
-                            <div className="space-y-0.5">
-                              <div>{startDate || 'শুরু: -'} থেকে {endDate || 'ফেরত: -'}</div>
-                              {p.durationDays ? (
-                                <div className={`text-[10px] font-semibold ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
-                                  মোট {p.durationDays} দিন {p.remainingDays !== undefined ? `(অবশিষ্ট: ${p.remainingDays} দিন)` : ''}
-                                </div>
-                              ) : null}
-                            </div>
+                        <td className={`py-2.5 px-3 text-[11px] whitespace-nowrap font-mono ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
+                          {durInfo.startFormatted || durInfo.endFormatted ? durInfo.dateRangeText : (
+                            <span className={isLight ? 'text-slate-400' : 'text-slate-500'}>চলমান</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-1.5 w-[104px] text-center text-[10px] font-sans">
+                          {durInfo.singleTextBn !== '—' ? (
+                            <span className={`inline-block font-bold leading-tight ${
+                              durInfo.statusKind === 'overdue'
+                                ? isLight ? 'text-rose-700' : 'text-rose-400'
+                                : durInfo.statusKind === 'today'
+                                ? isLight ? 'text-amber-700' : 'text-amber-300'
+                                : durInfo.statusKind === 'remaining'
+                                ? isLight ? 'text-emerald-700' : 'text-emerald-400'
+                                : isLight ? 'text-slate-700' : 'text-slate-200'
+                            }`}>
+                              {durInfo.singleTextBn}
+                            </span>
                           ) : (
-                            <span className={isLight ? 'text-slate-400' : 'text-slate-500'}>-</span>
+                            <span className={isLight ? 'text-slate-400' : 'text-slate-500'}>—</span>
                           )}
                         </td>
                         <td className={`py-2.5 px-3 font-sans max-w-xs truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>

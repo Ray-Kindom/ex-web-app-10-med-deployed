@@ -12,6 +12,7 @@ import {
 import { sortBySeniority } from '../../utils/seniorityUtils';
 import { RankBadge } from '../common/RankBadge';
 import { InlineRemarksCell } from '../common/InlineRemarksCell';
+import { computeOutOfUnitDuration } from '../../utils/dateUtils';
 import {
   X,
   Plus,
@@ -31,11 +32,37 @@ import {
   Shield,
   Clock,
   User,
-  Edit2,
+  Edit3,
   Lock,
   Save,
   Check,
 } from 'lucide-react';
+
+const classifyOutOfUnitCategory = (p: Personnel): OutOfUnitCategory | null => {
+  if (!p) return null;
+  const rawStatus = (p.status || '').trim();
+  const statusLower = rawStatus.toLowerCase();
+  if ((statusLower === 'in unit' || statusLower === 'present') && !p.outOfUnitCategory) {
+    return null;
+  }
+  if (p.outOfUnitCategory) return p.outOfUnitCategory;
+
+  const rawDetails = p.statusDetails || '';
+  const detailsLower = rawDetails.toLowerCase();
+  const locLower = (p.outOfUnitLocation || '').toLowerCase();
+
+  if (rawStatus === 'FDMN' || /\bfdmn\b/i.test(rawDetails) || detailsLower.includes('হোয়াইকং') || locLower.includes('হোয়াইকং')) return 'FDMN';
+  if (rawStatus === 'CMH/Sick' || rawStatus === 'CMH') return 'CMH';
+  if (rawStatus === 'Course/Trg' || rawStatus === 'Course') return 'Course';
+  if (rawStatus === 'P/Lve' || p.leaveType === 'P/Lve') return 'P/Lve';
+  if (rawStatus === 'C/Lve' || p.leaveType === 'C/Lve') return 'C/Lve';
+  if (rawStatus === 'Leave') return /\bp\/lve\b/i.test(rawDetails) ? 'P/Lve' : 'C/Lve';
+  if (rawStatus === 'Att' || rawStatus === 'Attached Out') return 'Att';
+  if (rawStatus === 'ERE' || /\bere\b/i.test(rawDetails)) return 'ERE';
+  if (rawStatus === 'Msn' || /\b(mission|un\s*mission|msn)\b/i.test(rawDetails)) return 'Msn';
+  if (rawStatus === 'Comd' || rawStatus === 'Temp Duty' || Boolean(p.comdAssignment) || /\bcomd\b/i.test(rawDetails)) return 'Comd';
+  return null;
+};
 
 interface OutOfUnitManagerModalProps {
   isOpen: boolean;
@@ -235,47 +262,13 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
   const outOfUnitSoldiers = useMemo(() => {
     const raw = (personnelList || []).filter((p) => {
       if (!p) return false;
-      // Check if matches category
-      const details = (p.statusDetails || '').toLowerCase();
-      const loc = (p.outOfUnitLocation || '').toLowerCase();
-      const rem = (p.outOfUnitRemarks || '').toLowerCase();
+      const cat = classifyOutOfUnitCategory(p);
+      if (cat !== currentCategory) return false;
 
-      const isFdmn =
-        p.outOfUnitCategory === 'FDMN' ||
-        details.includes('fdmn') ||
-        loc.includes('camp') ||
-        details.includes('camp') ||
-        loc.includes('হোয়াইকং');
-
-      const isComd =
-        !isFdmn &&
-        (p.outOfUnitCategory === 'Comd' ||
-          Boolean(p.comdAssignment) ||
-          details.includes('comd') ||
-          (p.status === 'Temp Duty' && !p.outOfUnitCategory));
-
-      const matchesCategory =
-        currentCategory === 'FDMN'
-          ? isFdmn
-          : currentCategory === 'Comd'
-          ? isComd
-          : p.outOfUnitCategory === currentCategory ||
-            (currentCategory === 'CMH' && (p.status === 'CMH/Sick' || p.status === 'CMH')) ||
-            (currentCategory === 'Course' && (p.status === 'Course/Trg' || p.status === 'Course')) ||
-            (currentCategory === 'P/Lve' && (p.status === 'P/Lve' || p.leaveType === 'P/Lve')) ||
-            (currentCategory === 'C/Lve' && (p.status === 'C/Lve' || p.leaveType === 'C/Lve')) ||
-            (currentCategory === 'Att' && (p.status === 'Attached Out' || p.status === 'Att')) ||
-            (currentCategory === 'ERE' && (p.status === 'ERE' || details.includes('ere'))) ||
-            (currentCategory === 'Msn' && (p.status === 'Msn' || details.includes('mission') || details.includes('un')));
-
-      if (!matchesCategory) return false;
-
-      // Check Battery
       if (selectedBattery !== 'All' && !matchesBatteryFilter(p.battery, selectedBattery)) {
         return false;
       }
 
-      // Check Search
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
@@ -345,42 +338,9 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
     (personnelList || []).forEach((p) => {
       if (!p) return;
       if (selectedBattery !== 'All' && !matchesBatteryFilter(p.battery, selectedBattery)) return;
-
-      const details = (p.statusDetails || '').toLowerCase();
-      const loc = (p.outOfUnitLocation || '').toLowerCase();
-
-      const isFdmn =
-        p.outOfUnitCategory === 'FDMN' ||
-        details.includes('fdmn') ||
-        loc.includes('camp') ||
-        details.includes('camp') ||
-        loc.includes('হোয়াইকং');
-
-      if (isFdmn) {
-        counts['FDMN'] += 1;
-      } else if (
-        p.outOfUnitCategory === 'Comd' ||
-        Boolean(p.comdAssignment) ||
-        details.includes('comd') ||
-        (p.status === 'Temp Duty' && !p.outOfUnitCategory)
-      ) {
-        counts['Comd'] += 1;
-      } else if (p.outOfUnitCategory) {
-        counts[p.outOfUnitCategory] = (counts[p.outOfUnitCategory] || 0) + 1;
-      } else if (p.status === 'CMH/Sick' || p.status === 'CMH') {
-        counts['CMH'] += 1;
-      } else if (p.status === 'Course/Trg' || p.status === 'Course') {
-        counts['Course'] += 1;
-      } else if (p.status === 'P/Lve' || p.leaveType === 'P/Lve') {
-        counts['P/Lve'] += 1;
-      } else if (p.status === 'C/Lve' || p.leaveType === 'C/Lve') {
-        counts['C/Lve'] += 1;
-      } else if (p.status === 'Att' || p.status === 'Attached Out') {
-        counts['Att'] += 1;
-      } else if (p.status === 'ERE' || details.includes('ere')) {
-        counts['ERE'] += 1;
-      } else if (p.status === 'Msn' || details.includes('mission') || details.includes('un')) {
-        counts['Msn'] += 1;
+      const cat = classifyOutOfUnitCategory(p);
+      if (cat) {
+        counts[cat] = (counts[cat] || 0) + 1;
       }
     });
 
@@ -471,7 +431,7 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
           isLight ? 'bg-slate-50 border-slate-200' : 'bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 border-slate-800'
         }`}>
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500">
+            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500">
               <ArrowRightLeft className="w-5 h-5" />
             </div>
             <div>
@@ -507,21 +467,23 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                   <button
                     key={cat.id}
                     onClick={() => handleCategoryChange(cat.id)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                    className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 cursor-pointer border ${
                       isActive
-                        ? `${theme.active} shadow-lg ring-2 ring-white/20`
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
                         : isLight
-                        ? 'bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 border border-slate-300 shadow-sm'
-                        : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800'
+                        ? 'bg-white text-slate-700 hover:bg-emerald-50 hover:text-emerald-900 border-slate-300 shadow-sm'
+                        : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white border-slate-800'
                     }`}
                   >
                     <span>{cat.label}</span>
                     <span
-                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
                         isActive
-                          ? 'bg-black/30 text-white'
+                          ? 'bg-emerald-700/80 text-emerald-50'
                           : count > 0
-                          ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/30'
+                          ? isLight
+                            ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                           : isLight
                           ? 'bg-slate-200 text-slate-600'
                           : 'bg-slate-800 text-slate-500'
@@ -592,10 +554,10 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
 
               <button
                 onClick={() => setIsAddingSoldier(!isAddingSoldier)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-md cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer ${
                   isAddingSoldier
                     ? 'bg-slate-700 text-slate-200'
-                    : 'bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                 }`}
               >
                 {isAddingSoldier ? (
@@ -803,7 +765,7 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-2 shadow-lg shadow-rose-900/40 cursor-pointer"
+                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-2 shadow-sm cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Confirm Assignment to {currentCategory}</span>
@@ -826,7 +788,8 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                   <th className="py-3 px-3">Rank, Trade &amp; Name</th>
                   <th className="py-3 px-3">Bty</th>
                   <th className="py-3 px-3">Destination / Details</th>
-                  <th className="py-3 px-3">Dates (From - To)</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Dates (DD-MM-YYYY)</th>
+                  <th className="py-3 px-2 whitespace-nowrap w-[104px] text-center">Duration</th>
                   <th className="py-3 px-3">Authority</th>
                   <th className="py-3 px-3 min-w-[160px]">Remarks (মন্তব্য)</th>
                   <th className="py-3 px-3 text-right">Actions</th>
@@ -835,7 +798,7 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
               <tbody className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-slate-800/60'}`}>
                 {outOfUnitSoldiers.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-slate-400">
+                    <td colSpan={10} className="py-8 text-center text-slate-400">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <ArrowRightLeft className="w-8 h-8 text-slate-400 stroke-[1.5]" />
                         <p className="text-sm font-medium">
@@ -855,16 +818,19 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                       person.statusDetails ||
                       '-';
 
-                    const dateText =
-                      person.outOfUnitStartDate
-                        ? `${person.outOfUnitStartDate} ${person.outOfUnitEndDate ? '→ ' + person.outOfUnitEndDate : ''}`
-                        : person.leaveFrom
-                        ? `${person.leaveFrom} → ${person.leaveTo || 'Presently Out'}`
-                        : person.courseFrom
-                        ? `${person.courseFrom} → ${person.courseTo || 'Ongoing'}`
-                        : person.admissionDate
-                        ? `Admitted: ${person.admissionDate}`
-                        : 'Active Out-of-Unit';
+                    const startRaw =
+                      person.outOfUnitStartDate ||
+                      person.startDate ||
+                      person.leaveFrom ||
+                      person.courseFrom ||
+                      person.comdFrom;
+                    const endRaw =
+                      person.outOfUnitEndDate ||
+                      person.endDate ||
+                      person.leaveTo ||
+                      person.courseTo ||
+                      person.comdTo;
+                    const durInfo = computeOutOfUnitDuration(startRaw, endRaw, person.admissionDate);
 
                     if (inlineEditingPersonId === person.id) {
                       const isLeave = inlineCategory === 'P/Lve' || inlineCategory === 'C/Lve';
@@ -976,6 +942,26 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                               />
                             </div>
                           </td>
+                          <td className="py-1 px-1.5 w-[104px] text-center text-[10px] font-mono">
+                            {(() => {
+                              const liveDur = computeOutOfUnitDuration(inlineStartDate, inlineEndDate);
+                              return (
+                                <span
+                                  className={`inline-block font-bold leading-tight ${
+                                    liveDur.statusKind === 'overdue'
+                                      ? isLight ? 'text-rose-700' : 'text-rose-400'
+                                      : liveDur.statusKind === 'today'
+                                      ? isLight ? 'text-emerald-700' : 'text-emerald-300'
+                                      : liveDur.statusKind === 'remaining'
+                                      ? isLight ? 'text-amber-800' : 'text-amber-300'
+                                      : isLight ? 'text-slate-700' : 'text-slate-200'
+                                  }`}
+                                >
+                                  {liveDur.singleTextBn}
+                                </span>
+                              );
+                            })()}
+                          </td>
 
                           {/* 8. Authority */}
                           <td className="py-1 px-2">
@@ -1046,7 +1032,7 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                         <td className="py-3 px-3 text-center text-slate-400 font-mono">
                           {idx + 1}
                         </td>
-                        <td className={`py-3 px-3 font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                        <td className={`py-3 px-3 font-mono font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                           {person.snkNo}
                         </td>
                         <td className="py-3 px-3">
@@ -1092,7 +1078,24 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                           </div>
                         </td>
                         <td className={`py-3 px-3 font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                          {dateText}
+                          {durInfo.dateRangeText}
+                        </td>
+                        <td className="py-2 px-1.5 w-[104px] text-center font-mono text-[10px]">
+                          {durInfo.singleTextBn !== '—' ? (
+                            <span className={`inline-block px-1.5 py-0.5 rounded font-bold border leading-tight ${
+                              durInfo.statusKind === 'remaining'
+                                ? isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                : durInfo.statusKind === 'today'
+                                ? isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : durInfo.statusKind === 'overdue'
+                                ? isLight ? 'bg-rose-100 text-rose-900 border-rose-300' : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                : isLight ? 'bg-slate-100 text-slate-800 border-slate-300' : 'bg-slate-800 text-slate-200 border-slate-700'
+                            }`}>
+                              {durInfo.singleTextBn}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500 text-[10px]">—</span>
+                          )}
                         </td>
                         <td className={`py-3 px-3 max-w-xs truncate text-[11px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                           {person.outOfUnitAuthority || person.comdAuthority || '—'}
@@ -1112,33 +1115,35 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                             }}
                           />
                         </td>
-                        <td className="py-3 px-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => startInlineEdit(person)}
-                              title="Update Location, Duration, Remarks (RSM Edit)"
-                              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition-all inline-flex items-center gap-1 cursor-pointer ${
-                                isLight
-                                  ? 'bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800 border-slate-300'
-                                  : 'bg-slate-800 hover:bg-amber-950/60 text-slate-300 hover:text-amber-300 border-slate-700 hover:border-amber-500/50'
-                              }`}
-                            >
-                              <Edit2 className="w-3 h-3 text-amber-500" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              onClick={() => cancelOutOfUnit(person.id)}
-                              title="Cancel Out-of-Unit & Return Soldier to Unit Parade"
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all inline-flex items-center gap-1 cursor-pointer ${
-                                isLight
-                                  ? 'bg-slate-100 hover:bg-emerald-600 hover:text-white text-slate-700 border-slate-300'
-                                  : 'bg-slate-800 hover:bg-emerald-600 hover:text-white text-slate-300 border-slate-700'
-                              }`}
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              <span>Return to Unit</span>
-                            </button>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1">
+                            {!isGuest ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => startInlineEdit(person)}
+                                  title="সরাসরি এডিট করুন"
+                                  className="p-1.5 rounded hover:bg-emerald-500/20 text-slate-500 hover:text-emerald-400 transition-colors cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (inlineEditingPersonId === person.id) {
+                                      setInlineEditingPersonId(null);
+                                    }
+                                    cancelOutOfUnit(person.id);
+                                  }}
+                                  title="তালিকা থেকে বাদ দিন / ইউনিটে ফেরত আনুন"
+                                  className="p-1.5 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-slate-500 text-xs">—</span>
+                            )}
                           </div>
                         </td>
                       </tr>

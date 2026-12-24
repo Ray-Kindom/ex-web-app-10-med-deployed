@@ -937,19 +937,27 @@ export const fetchPersonnelFromSupabase = async (): Promise<{
       let courseName = extra.courseName || undefined;
       let hospitalName = extra.hospitalName || undefined;
 
-      if (!derivedOutOfUnitCategory) {
+      const isExplicitlyInUnit = statusLower === 'in unit' || statusLower === 'present';
+
+      if (isExplicitlyInUnit && !derivedOutOfUnitCategory) {
+        resolvedStatus = 'In Unit';
+        location = undefined;
+        courseName = undefined;
+        hospitalName = undefined;
+        derivedLeaveType = undefined;
+      } else if (!derivedOutOfUnitCategory) {
         if (rawStatus === 'Civilian' || detailsLower.includes('civilian')) {
           resolvedStatus = 'Civilian';
-        } else if (rawStatus === 'P/Lve' || detailsLower.startsWith('p/lve') || detailsLower.includes('p/lve')) {
+        } else if (rawStatus === 'P/Lve' || /\bp\/lve\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'P/Lve';
           derivedLeaveType = 'P/Lve';
           resolvedStatus = 'P/Lve';
-        } else if (rawStatus === 'C/Lve' || detailsLower.startsWith('c/lve') || detailsLower.includes('c/lve')) {
+        } else if (rawStatus === 'C/Lve' || /\bc\/lve\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'C/Lve';
           derivedLeaveType = 'C/Lve';
           resolvedStatus = 'C/Lve';
         } else if (statusLower.includes('leave')) {
-          if (detailsLower.includes('p/lve')) {
+          if (/\bp\/lve\b/i.test(rawDetails)) {
             derivedOutOfUnitCategory = 'P/Lve';
             derivedLeaveType = 'P/Lve';
             resolvedStatus = 'P/Lve';
@@ -958,40 +966,42 @@ export const fetchPersonnelFromSupabase = async (): Promise<{
             derivedLeaveType = 'C/Lve';
             resolvedStatus = 'C/Lve';
           }
-        } else if (rawStatus === 'Course/Trg' || rawStatus === 'Course' || detailsLower.startsWith('course')) {
+        } else if (rawStatus === 'Course/Trg' || rawStatus === 'Course' || /^course\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'Course';
           resolvedStatus = 'Course';
           if (!courseName && rawDetails.includes(':')) {
             courseName = rawDetails.split(':')[1]?.trim();
           }
-        } else if (rawStatus === 'CMH/Sick' || rawStatus === 'CMH' || detailsLower.startsWith('cmh')) {
+        } else if (rawStatus === 'CMH/Sick' || rawStatus === 'CMH' || /^cmh\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'CMH';
           resolvedStatus = 'CMH';
           if (!hospitalName && rawDetails) {
             hospitalName = rawDetails;
           }
-        } else if (detailsLower.includes('ere') || detailsLower.includes('dgfi') || detailsLower.includes('bgb')) {
+        } else if (rawStatus === 'ERE' || /\b(ere|dgfi|bgb)\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'ERE';
           resolvedStatus = 'ERE';
           if (!location && rawDetails) location = rawDetails;
-        } else if (detailsLower.includes('mission') || detailsLower.includes('un mission') || detailsLower.includes('msn')) {
+        } else if (rawStatus === 'Msn' || /\b(mission|un\s*mission|msn)\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'Msn';
           resolvedStatus = 'Msn';
           if (!location && rawDetails) location = rawDetails;
-        } else if (rawStatus === 'Attached Out' || detailsLower.includes('att')) {
+        } else if (rawStatus === 'Attached Out' || rawStatus === 'Att' || /\batt(ached|s)?\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'Att';
           resolvedStatus = 'Att';
           if (!location && rawDetails) location = rawDetails;
-        } else if (detailsLower.includes('fdmn') || detailsLower.includes('হোয়াইকং')) {
+        } else if (rawStatus === 'FDMN' || /\bfdmn\b/i.test(rawDetails) || detailsLower.includes('হোয়াইকং')) {
           derivedOutOfUnitCategory = 'FDMN';
           resolvedStatus = 'FDMN';
           if (!location && rawDetails) location = rawDetails;
-        } else if (rawStatus === 'Temp Duty' || detailsLower.includes('comd')) {
+        } else if (rawStatus === 'Temp Duty' || rawStatus === 'Comd' || /\bcomd\b/i.test(rawDetails)) {
           derivedOutOfUnitCategory = 'Comd';
           resolvedStatus = 'Comd';
           if (!location && rawDetails) location = rawDetails;
         }
       }
+
+      const stripOutOfUnit = isExplicitlyInUnit && !derivedOutOfUnitCategory;
 
       return {
         id: row.id,
@@ -1001,48 +1011,48 @@ export const fetchPersonnelFromSupabase = async (): Promise<{
         battery: (normalizeBattery(row.battery || 'HQ Bty') || 'HQ Bty') as any,
         trade: row.trade || 'Gnr',
         status: resolvedStatus,
-        statusDetails: rawDetails,
+        statusDetails: stripOutOfUnit ? '' : rawDetails,
         medicalCategory: row.medical_category || 'AYE',
         phone: row.contact_no || '',
         mobileNo: row.contact_no || '',
         bloodGroup: row.blood_group || '',
-        outOfUnitCategory: derivedOutOfUnitCategory,
-        outOfUnitLocation: extra.outOfUnitLocation || location,
-        outOfUnitStartDate: extra.outOfUnitStartDate || extra.startDate,
-        outOfUnitEndDate: extra.outOfUnitEndDate || extra.endDate,
-        outOfUnitAuthority: extra.outOfUnitAuthority || extra.authority,
-        outOfUnitRemarks: extra.outOfUnitRemarks || extra.remarks,
-        location: location,
-        authority: extra.authority,
-        remarks: extra.remarks,
-        startDate: extra.startDate,
-        endDate: extra.endDate,
-        durationDays: extra.durationDays,
-        remainingDays: extra.remainingDays,
-        leaveType: derivedLeaveType,
-        leaveFrom: extra.leaveFrom,
-        leaveTo: extra.leaveTo,
-        leaveAddress: extra.leaveAddress || location,
-        courseName: courseName,
-        courseLocation: extra.courseLocation,
-        courseFrom: extra.courseFrom,
-        courseTo: extra.courseTo,
-        courseDuration: extra.courseDuration,
-        sickType: extra.sickType,
-        hospitalName: hospitalName,
+        outOfUnitCategory: stripOutOfUnit ? undefined : derivedOutOfUnitCategory,
+        outOfUnitLocation: stripOutOfUnit ? undefined : (extra.outOfUnitLocation || location),
+        outOfUnitStartDate: stripOutOfUnit ? undefined : (extra.outOfUnitStartDate || extra.startDate),
+        outOfUnitEndDate: stripOutOfUnit ? undefined : (extra.outOfUnitEndDate || extra.endDate),
+        outOfUnitAuthority: stripOutOfUnit ? undefined : (extra.outOfUnitAuthority || extra.authority),
+        outOfUnitRemarks: stripOutOfUnit ? undefined : (extra.outOfUnitRemarks || extra.remarks),
+        location: stripOutOfUnit ? undefined : location,
+        authority: stripOutOfUnit ? undefined : extra.authority,
+        remarks: stripOutOfUnit ? undefined : extra.remarks,
+        startDate: stripOutOfUnit ? undefined : extra.startDate,
+        endDate: stripOutOfUnit ? undefined : extra.endDate,
+        durationDays: stripOutOfUnit ? undefined : extra.durationDays,
+        remainingDays: stripOutOfUnit ? undefined : extra.remainingDays,
+        leaveType: stripOutOfUnit ? undefined : derivedLeaveType,
+        leaveFrom: stripOutOfUnit ? undefined : extra.leaveFrom,
+        leaveTo: stripOutOfUnit ? undefined : extra.leaveTo,
+        leaveAddress: stripOutOfUnit ? undefined : (extra.leaveAddress || location),
+        courseName: stripOutOfUnit ? undefined : courseName,
+        courseLocation: stripOutOfUnit ? undefined : extra.courseLocation,
+        courseFrom: stripOutOfUnit ? undefined : extra.courseFrom,
+        courseTo: stripOutOfUnit ? undefined : extra.courseTo,
+        courseDuration: stripOutOfUnit ? undefined : extra.courseDuration,
+        sickType: stripOutOfUnit ? undefined : extra.sickType,
+        hospitalName: stripOutOfUnit ? undefined : hospitalName,
         activityHistory: Array.isArray(extra.activityHistory) ? extra.activityHistory : undefined,
         enlistmentDate: extra.enlistmentDate,
         batch: extra.batch,
         previousUnit: extra.previousUnit,
         permanentAddress: extra.permanentAddress,
         emergencyContact: extra.emergencyContact,
-        diagnosis: extra.diagnosis,
-        admissionDate: extra.admissionDate,
-        reviewDate: extra.reviewDate,
-        comdAssignment: extra.comdAssignment,
-        comdFrom: extra.comdFrom,
-        comdTo: extra.comdTo,
-        comdAuthority: extra.comdAuthority,
+        diagnosis: stripOutOfUnit ? undefined : extra.diagnosis,
+        admissionDate: stripOutOfUnit ? undefined : extra.admissionDate,
+        reviewDate: stripOutOfUnit ? undefined : extra.reviewDate,
+        comdAssignment: stripOutOfUnit ? undefined : extra.comdAssignment,
+        comdFrom: stripOutOfUnit ? undefined : extra.comdFrom,
+        comdTo: stripOutOfUnit ? undefined : extra.comdTo,
+        comdAuthority: stripOutOfUnit ? undefined : extra.comdAuthority,
       };
     });
 

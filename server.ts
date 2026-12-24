@@ -957,9 +957,21 @@ async function startServer() {
           (targetSnk && p.id && String(p.id).trim().toLowerCase() === targetSnk)
       );
       if (idx >= 0) {
-        list[idx] = { ...list[idx], ...person };
+        const merged: Record<string, any> = { ...list[idx], ...person };
+        Object.keys(merged).forEach((k) => {
+          if (merged[k] === null) {
+            delete merged[k];
+          }
+        });
+        list[idx] = merged as any;
       } else {
-        list.unshift(person);
+        const cleaned: Record<string, any> = { ...person };
+        Object.keys(cleaned).forEach((k) => {
+          if (cleaned[k] === null) {
+            delete cleaned[k];
+          }
+        });
+        list.unshift(cleaned as any);
       }
       saveServerPersonnel(list);
       res.json({ success: true, person: idx >= 0 ? list[idx] : person, count: list.length });

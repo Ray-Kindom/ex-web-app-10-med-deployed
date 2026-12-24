@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import * as XLSX from 'xlsx';
 import { formatRankTradeName, Personnel } from '../types';
+import { formatDateDMY } from './dateUtils';
 
 export interface RunningCourseDisplayItem {
   person: Personnel;
@@ -57,18 +58,20 @@ export function parseRunningCourseDisplay(person: Personnel): RunningCourseDispl
     }
   }
 
-  const startDate = (
+  const startDateRaw = (
     person.courseFrom ||
     person.outOfUnitStartDate ||
     person.startDate ||
     ''
   ).trim();
-  const endDate = (
+  const endDateRaw = (
     person.courseTo ||
     person.outOfUnitEndDate ||
     person.endDate ||
     ''
   ).trim();
+  const startDate = formatDateDMY(startDateRaw);
+  const endDate = formatDateDMY(endDateRaw);
 
   if (!scheduleText) {
     if (startDate && endDate) {

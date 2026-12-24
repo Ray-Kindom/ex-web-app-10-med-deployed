@@ -36,11 +36,13 @@ import {
   ServiceActivityType,
   normalizeBattery,
   matchesBatteryFilter,
+  formatPersonName,
 } from '../types';
 
 const normalizePersonnelBatteryList = (list: Personnel[]): Personnel[] =>
   list.map((p) => ({
     ...p,
+    name: formatPersonName(p.name),
     battery: (normalizeBattery(p.battery || 'HQ Bty') || 'HQ Bty') as Battery,
   }));
 import {
@@ -2741,6 +2743,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Central state initialization tracker to prevent overwriting server state before loading
   const hasLoadedInitialAppState = useRef(false);
+  // Short-lived guard preventing stale 6-second polling snapshots from reverting just-saved status changes (e.g. Return to Unit)
+  const pendingPersonnelMutationsRef = useRef<Map<string, { person: Personnel; expiresAt: number }>>(new Map());
 
   // Multi-Tier Personnel Bootstrap (Server Disk Database + Local Cache)
   useEffect(() => {
@@ -2752,7 +2756,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const res = await fetchPersonnelFromSupabase();
           if (!isMounted) return;
           if (res.success && res.personnel && res.personnel.length > 0) {
-            const normalizedList = normalizePersonnelBatteryList(res.personnel);
+            const now = Date.now();
+            const normalizedList = normalizePersonnelBatteryList(res.personnel).map((p) => {
+              const guarded = pendingPersonnelMutationsRef.current.get(p.id);
+              if (guarded && guarded.expiresAt > now) {
+                return guarded.person;
+              }
+              if (guarded && guarded.expiresAt <= now) {
+                pendingPersonnelMutationsRef.current.delete(p.id);
+              }
+              return p;
+            });
             setPersonnelList(normalizedList);
             setIsPersonnelLoading(false);
             try {
@@ -4410,6 +4424,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newId = (maxId + 1).toString();
     const newPerson: Personnel = {
       ...person,
+      name: formatPersonName(person.name),
       battery: (normalizeBattery(person.battery || 'HQ Bty') || 'HQ Bty') as Battery,
       id: newId,
     };
@@ -4456,9 +4471,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPersonnelList((prev) => {
       const next = prev.map((p) => {
         if (p.id === id) {
-          const normalizedUpdate: Partial<Personnel> = updated.battery
-            ? { ...updated, battery: (normalizeBattery(updated.battery) || updated.battery) as Battery }
-            : updated;
+          const normalizedUpdate: Partial<Personnel> = {
+            ...updated,
+            ...(updated.battery ? { battery: (normalizeBattery(updated.battery) || updated.battery) as Battery } : {}),
+            ...(updated.name !== undefined ? { name: formatPersonName(updated.name) } : {}),
+          };
           updatedRecord = applyPersonnelHistoryHook(p, normalizedUpdate, actorName);
           return updatedRecord;
         }
@@ -4639,16 +4656,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         status: 'In Unit',
         statusDetails: undefined,
         outOfUnitCategory: undefined,
-        location: undefined,
-        startDate: undefined,
-        endDate: undefined,
-        durationDays: undefined,
-        authority: undefined,
         outOfUnitLocation: undefined,
         outOfUnitStartDate: undefined,
         outOfUnitEndDate: undefined,
         outOfUnitAuthority: undefined,
         outOfUnitRemarks: undefined,
+        location: undefined,
+        startDate: undefined,
+        endDate: undefined,
+        durationDays: undefined,
+        remainingDays: undefined,
+        authority: undefined,
+        remarks: undefined,
+        leaveType: undefined,
+        leaveFrom: undefined,
+        leaveTo: undefined,
+        leaveAddress: undefined,
+        courseName: undefined,
+        courseLocation: undefined,
+        courseFrom: undefined,
+        courseTo: undefined,
+        courseDuration: undefined,
+        hospitalName: undefined,
+        admissionDate: undefined,
+        sickType: undefined,
+        diagnosis: undefined,
+        reviewDate: undefined,
+        comdAssignment: undefined,
+        comdFrom: undefined,
+        comdTo: undefined,
+        comdAuthority: undefined,
       };
     } else {
       let nextCategory: OutOfUnitCategory | undefined = undefined;
@@ -4771,11 +4808,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ),
             }
           : p;
-        const patch: Partial<Personnel> = {
-          status: isUnitStatus ? 'In Unit' : status,
-          statusDetails: statusDetails ?? (isUnitStatus ? undefined : p.statusDetails),
-          outOfUnitCategory: isUnitStatus ? undefined : p.outOfUnitCategory,
-        };
+        const patch: Partial<Personnel> = isUnitStatus
+          ? {
+              status: 'In Unit',
+              statusDetails: undefined,
+              outOfUnitCategory: undefined,
+              outOfUnitLocation: undefined,
+              outOfUnitStartDate: undefined,
+              outOfUnitEndDate: undefined,
+              outOfUnitAuthority: undefined,
+              outOfUnitRemarks: undefined,
+              location: undefined,
+              startDate: undefined,
+              endDate: undefined,
+              durationDays: undefined,
+              remainingDays: undefined,
+              authority: undefined,
+              remarks: undefined,
+              leaveType: undefined,
+              leaveFrom: undefined,
+              leaveTo: undefined,
+              leaveAddress: undefined,
+              courseName: undefined,
+              courseLocation: undefined,
+              courseFrom: undefined,
+              courseTo: undefined,
+              courseDuration: undefined,
+              hospitalName: undefined,
+              admissionDate: undefined,
+              sickType: undefined,
+              diagnosis: undefined,
+              reviewDate: undefined,
+              comdAssignment: undefined,
+              comdFrom: undefined,
+              comdTo: undefined,
+              comdAuthority: undefined,
+            }
+          : {
+              status,
+              statusDetails: statusDetails ?? p.statusDetails,
+              outOfUnitCategory: p.outOfUnitCategory,
+            };
         const hooked = applyPersonnelHistoryHook(basePerson, patch, actorName);
         modifiedRecords.push(hooked);
         return hooked;
@@ -4957,7 +5030,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     const today = new Date().toISOString().split('T')[0];
-    const patch: Record<string, any> = {
+    const clearedFirestorePatch: Record<string, any> = {
       status: 'In Unit',
       outOfUnitCategory: null,
       outOfUnitLocation: null,
@@ -4967,6 +5040,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       outOfUnitRemarks: null,
       statusDetails: null,
       durationDays: null,
+      remainingDays: null,
       location: null,
       startDate: null,
       endDate: null,
@@ -4977,23 +5051,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       leaveTo: null,
       leaveAddress: null,
       courseName: null,
+      courseLocation: null,
       courseFrom: null,
       courseTo: null,
+      courseDuration: null,
       hospitalName: null,
       admissionDate: null,
+      sickType: null,
+      diagnosis: null,
+      reviewDate: null,
       comdAssignment: null,
       comdFrom: null,
       comdTo: null,
       comdAuthority: null,
     };
 
-    let updatedHist: ServiceActivityRecord[] = [];
+    const clearedFields: Partial<Personnel> = {
+      status: 'In Unit',
+      outOfUnitCategory: undefined,
+      outOfUnitLocation: undefined,
+      outOfUnitStartDate: undefined,
+      outOfUnitEndDate: undefined,
+      outOfUnitAuthority: undefined,
+      outOfUnitRemarks: undefined,
+      statusDetails: undefined,
+      durationDays: undefined,
+      remainingDays: undefined,
+      location: undefined,
+      startDate: undefined,
+      endDate: undefined,
+      authority: undefined,
+      remarks: undefined,
+      leaveType: undefined,
+      leaveFrom: undefined,
+      leaveTo: undefined,
+      leaveAddress: undefined,
+      courseName: undefined,
+      courseLocation: undefined,
+      courseFrom: undefined,
+      courseTo: undefined,
+      courseDuration: undefined,
+      hospitalName: undefined,
+      admissionDate: undefined,
+      sickType: undefined,
+      diagnosis: undefined,
+      reviewDate: undefined,
+      comdAssignment: undefined,
+      comdFrom: undefined,
+      comdTo: undefined,
+      comdAuthority: undefined,
+    };
 
-    setPersonnelList((prev) =>
-      prev.map((p) => {
+    const person = personnelList.find((p) => p.id === personnelId);
+    const updatedHist: ServiceActivityRecord[] = (person?.activityHistory || []).map((a) => {
+      if (a.status === 'Active') {
+        return {
+          ...a,
+          status: 'Returned' as const,
+          endDate: a.endDate || today,
+        };
+      }
+      return a;
+    });
+
+    const clearedPerson: Personnel | null = person
+      ? {
+          ...person,
+          ...clearedFields,
+          activityHistory: updatedHist,
+        }
+      : null;
+
+    if (clearedPerson) {
+      pendingPersonnelMutationsRef.current.set(personnelId, {
+        person: clearedPerson,
+        expiresAt: Date.now() + 12000,
+      });
+    }
+
+    setPersonnelList((prev) => {
+      const next = prev.map((p) => {
         if (p.id === personnelId) {
-          // Mark active activities as returned/completed
-          updatedHist = (p.activityHistory || []).map((a) => {
+          const hist = (p.activityHistory || []).map((a) => {
             if (a.status === 'Active') {
               return {
                 ...a,
@@ -5003,95 +5142,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
             return a;
           });
-
           return {
             ...p,
-            status: 'In Unit',
-            outOfUnitCategory: undefined,
-            outOfUnitLocation: undefined,
-            outOfUnitStartDate: undefined,
-            outOfUnitEndDate: undefined,
-            outOfUnitAuthority: undefined,
-            outOfUnitRemarks: undefined,
-            statusDetails: undefined,
-            durationDays: undefined,
-            location: undefined,
-            startDate: undefined,
-            endDate: undefined,
-            authority: undefined,
-            remarks: undefined,
-            leaveType: undefined,
-            leaveFrom: undefined,
-            leaveTo: undefined,
-            leaveAddress: undefined,
-            courseName: undefined,
-            courseFrom: undefined,
-            courseTo: undefined,
-            hospitalName: undefined,
-            admissionDate: undefined,
-            comdAssignment: undefined,
-            comdFrom: undefined,
-            comdTo: undefined,
-            comdAuthority: undefined,
-            activityHistory: updatedHist,
+            ...clearedFields,
+            activityHistory: hist,
           };
         }
         return p;
-      })
-    );
+      });
+      try {
+        localStorage.setItem('10med_personnel_cache_v2', JSON.stringify(next));
+      } catch (e) {}
+      return next;
+    });
 
-    const person = personnelList.find((p) => p.id === personnelId);
-    showNotification(`Cancelled Out-of-Unit status for ${person?.rk} ${person?.name} - Returned to Unit Present.`);
+    showNotification(`Cancelled Out-of-Unit status for ${person?.rk || ''} ${person?.name || ''} - Returned to Unit Present.`);
     addAuditLog(
       'Out Of Unit Cancelled',
-      `Returned ${person?.rk} ${person?.name} (${person?.battery}) to Present status in Unit`,
+      `Returned ${person?.rk || ''} ${person?.name || ''} (${person?.battery || ''}) to Present status in Unit`,
       'PARADE_STATE'
     );
     // Sync to Firestore
-    syncDoc(setDoc(doc(db, 'personnel', personnelId), patch, { merge: true }), 'cancel out of unit');
-    // Sync to Supabase Cloud (personnel row + returned activityHistory)
-    if (isSupabaseConfigured() && person) {
-      upsertSinglePersonnelToSupabase({
-        ...person,
-        status: 'In Unit',
-        outOfUnitCategory: undefined,
-        outOfUnitLocation: undefined,
-        outOfUnitStartDate: undefined,
-        outOfUnitEndDate: undefined,
-        outOfUnitAuthority: undefined,
-        outOfUnitRemarks: undefined,
-        statusDetails: undefined,
-        durationDays: undefined,
-        location: undefined,
-        startDate: undefined,
-        endDate: undefined,
-        authority: undefined,
-        remarks: undefined,
-        activityHistory: updatedHist,
-      } as Personnel).catch(() => {});
+    syncDoc(setDoc(doc(db, 'personnel', personnelId), clearedFirestorePatch, { merge: true }), 'cancel out of unit');
+    // Sync to Supabase Cloud (personnel row + completely cleared status_details + returned activityHistory)
+    if (isSupabaseConfigured() && clearedPerson) {
+      upsertSinglePersonnelToSupabase(clearedPerson)
+        .then((res) => {
+          if (res?.success) {
+            pendingPersonnelMutationsRef.current.set(personnelId, {
+              person: clearedPerson,
+              expiresAt: Date.now() + 3000,
+            });
+          } else {
+            console.warn('Supabase cancelOutOfUnit failed:', res?.error);
+          }
+        })
+        .catch(() => {});
     }
-    // Sync to Server Disk
-    if (person) {
+    // Sync to Server Disk (send explicit nulls so server deletes stale keys from disk JSON)
+    if (clearedPerson) {
       fetch('/api/personnel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           person: {
-            ...person,
-            status: 'In Unit',
-            outOfUnitCategory: undefined,
-            outOfUnitLocation: undefined,
-            outOfUnitStartDate: undefined,
-            outOfUnitEndDate: undefined,
-            outOfUnitAuthority: undefined,
-            outOfUnitRemarks: undefined,
-            statusDetails: undefined,
-            durationDays: undefined,
-            location: undefined,
-            startDate: undefined,
-            endDate: undefined,
-            authority: undefined,
-            remarks: undefined,
+            ...clearedPerson,
+            ...clearedFirestorePatch,
             activityHistory: updatedHist,
           },
         }),

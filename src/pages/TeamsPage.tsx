@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
-import { CustomTeam, Personnel, Battery, normalizeBattery, matchesBatteryFilter } from '../types';
+import { CustomTeam, Personnel, Battery, normalizeBattery, matchesBatteryFilter, formatPersonName } from '../types';
 import { sortBySeniority } from '../utils/seniorityUtils';
 import { RankBadge } from '../components/common/RankBadge';
 import { StatusBadge } from '../components/common/StatusBadge';
@@ -1404,11 +1404,11 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
                                     }`}
                                     title="ক্লিক করে ডসিয়ার দেখুন"
                                   >
-                                    {m.name}
+                                    {formatPersonName(m.name)}
                                   </button>
                                 ) : (
                                   <span className={isLight ? 'text-slate-900 font-medium' : 'text-white font-medium'}>
-                                    {m.name}
+                                    {formatPersonName(m.name)}
                                   </span>
                                 )}
                               </div>

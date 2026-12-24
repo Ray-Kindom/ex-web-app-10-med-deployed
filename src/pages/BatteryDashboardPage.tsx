@@ -8,6 +8,7 @@ import { RankBadge } from '../components/common/RankBadge';
 import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import { sortBySeniority } from '../utils/seniorityUtils';
 import { parseMilitaryCourseInfo } from '../utils/courseUtils';
+import { formatDateDMY } from '../utils/dateUtils';
 import {
   Users,
   CheckCircle2,
@@ -692,7 +693,7 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
                       </span>
                       {(p.endDate || p.outOfUnitEndDate || p.leaveTo) && (
                         <div className={`text-[9px] font-mono mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          যোগদান: {p.endDate || p.outOfUnitEndDate || p.leaveTo}
+                          যোগদান: {formatDateDMY(p.endDate || p.outOfUnitEndDate || p.leaveTo)}
                         </div>
                       )}
                     </div>
