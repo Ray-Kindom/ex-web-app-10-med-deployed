@@ -102,7 +102,7 @@ export const exportNominalRollToPdf = (
     person.status || '',
     person.medicalCategory || 'AYE',
     person.bloodGroup || 'O+',
-    person.remarks || person.rmk || person.outOfUnitRemarks || '-',
+    person.remarks || person.rmk || '-',
   ]);
 
   autoTable(doc, {
@@ -236,7 +236,7 @@ export const exportNominalRollToWord = (
         <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-size: 11px; font-weight: 500;">${p.status || ''}</td>
         <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-size: 11px;">${p.medicalCategory || 'AYE'}</td>
         <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-size: 11px;">${p.bloodGroup || 'O+'}</td>
-        <td style="border: 1px solid #cbd5e1; padding: 6px; font-size: 11px;">${p.remarks || p.rmk || p.outOfUnitRemarks || '-'}</td>
+        <td style="border: 1px solid #cbd5e1; padding: 6px; font-size: 11px;">${p.remarks || p.rmk || '-'}</td>
       </tr>
     `
     )

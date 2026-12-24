@@ -2260,6 +2260,22 @@
         "personnelId": "559",
         "sessionType": "Morning"
       }
+    ],
+    "2026-12-24_Morning": [
+      {
+        "id": "559_Team_1798131127695_0",
+        "date": "2026-12-24",
+        "name": "Md. Liakot Ali",
+        "rank": "WO",
+        "snkNo": "BJO-Noya-2",
+        "battery": "R Bty",
+        "category": "Team",
+        "dutyName": "Aslt Course",
+        "assignedAt": "2026-12-24T16:52:07.695Z",
+        "assignedBy": "Admin Regimental IT Administrator",
+        "personnelId": "559",
+        "sessionType": "Morning"
+      }
     ]
   },
   "statuses": {
@@ -2312,8 +2328,13 @@
       "status": "Draft",
       "savedAt": "2026-11-21T14:44:30.586Z",
       "savedBy": "Admin Regimental IT Administrator"
+    },
+    "2026-12-24_Morning": {
+      "status": "Draft",
+      "savedAt": "2026-12-24T16:52:07.696Z",
+      "savedBy": "Admin Regimental IT Administrator"
     }
   },
   "rosterList": [],
-  "updatedAt": "2026-12-11T07:22:00.912Z"
+  "updatedAt": "2026-12-24T18:23:10.542Z"
 }

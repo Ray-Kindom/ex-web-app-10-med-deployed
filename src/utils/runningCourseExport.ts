@@ -84,7 +84,7 @@ export function parseRunningCourseDisplay(person: Personnel): RunningCourseDispl
   }
 
   const authority = (person.outOfUnitAuthority || person.authority || '').trim();
-  const remarks = (person.outOfUnitRemarks || person.remarks || '').trim();
+  const remarks = (person.runningCourseRemarks || '').trim();
 
   return {
     person,

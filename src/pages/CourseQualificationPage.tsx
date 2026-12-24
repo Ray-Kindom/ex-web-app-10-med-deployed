@@ -42,6 +42,7 @@ import {
   Clock,
   FileSpreadsheet,
   Users,
+  Filter,
 } from 'lucide-react';
 import { exportCourseRosterToPdf } from '../utils/nominalExport';
 import { sortBySeniority } from '../utils/seniorityUtils';
@@ -163,23 +164,88 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
   const [courseSearchQuery, setCourseSearchQuery] = useState('');
   const [rosterSearch, setRosterSearch] = useState('');
   const [btyFilter, setBtyFilter] = useState<Battery | 'All'>('All');
+  const [gradeFilter, setGradeFilter] = useState<string>('All');
+  const [isGradeDropdownOpen, setIsGradeDropdownOpen] = useState(false);
+  const [gradeDropdownSearch, setGradeDropdownSearch] = useState('');
+  const [gradeDropdownPos, setGradeDropdownPos] = useState<{ top: number; left: number } | null>(null);
+  const gradeDropdownTriggerRef = useRef<HTMLButtonElement>(null);
+  const gradeDropdownMenuRef = useRef<HTMLDivElement>(null);
   const [isMobileCourseDropdownOpen, setIsMobileCourseDropdownOpen] = useState(false);
   const mobileCourseDropdownRef = useRef<HTMLDivElement>(null);
   const [isPdfMenuOpen, setIsPdfMenuOpen] = useState(false);
   const pdfMenuRef = useRef<HTMLDivElement>(null);
 
+  // Reset result/grade filter whenever the selected course changes
+  useEffect(() => {
+    setGradeFilter('All');
+    setIsGradeDropdownOpen(false);
+    setGradeDropdownSearch('');
+  }, [selectedCourseId]);
+
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (mobileCourseDropdownRef.current && !mobileCourseDropdownRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (mobileCourseDropdownRef.current && !mobileCourseDropdownRef.current.contains(target)) {
         setIsMobileCourseDropdownOpen(false);
       }
-      if (pdfMenuRef.current && !pdfMenuRef.current.contains(e.target as Node)) {
+      if (pdfMenuRef.current && !pdfMenuRef.current.contains(target)) {
         setIsPdfMenuOpen(false);
       }
+      if (
+        gradeDropdownTriggerRef.current &&
+        !gradeDropdownTriggerRef.current.contains(target) &&
+        gradeDropdownMenuRef.current &&
+        !gradeDropdownMenuRef.current.contains(target)
+      ) {
+        setIsGradeDropdownOpen(false);
+        setGradeDropdownSearch('');
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsGradeDropdownOpen(false);
+        setGradeDropdownSearch('');
+      }
+    };
+    const handleViewportChange = (e: Event) => {
+      if (e.type === 'scroll' && gradeDropdownMenuRef.current?.contains(e.target as Node)) {
+        return;
+      }
+      setIsGradeDropdownOpen(false);
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
   }, []);
+
+  const toggleGradeDropdown = () => {
+    if (isGradeDropdownOpen) {
+      setIsGradeDropdownOpen(false);
+      setGradeDropdownSearch('');
+      return;
+    }
+    const trigger = gradeDropdownTriggerRef.current;
+    if (trigger) {
+      const rect = trigger.getBoundingClientRect();
+      const menuWidth = 236;
+      const clampedLeft = Math.min(Math.max(8, rect.left), window.innerWidth - menuWidth - 8);
+      const estimatedHeight = 290;
+      const openAbove = rect.bottom + estimatedHeight > window.innerHeight && rect.top > estimatedHeight;
+      setGradeDropdownPos({
+        top: openAbove ? Math.max(8, rect.top - estimatedHeight - 6) : rect.bottom + 6,
+        left: clampedLeft,
+      });
+    }
+    setIsGradeDropdownOpen(true);
+    setGradeDropdownSearch('');
+  };
 
   // Add Soldier Qualification Modal State (Create New only)
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -443,12 +509,58 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
     );
   }, [courseDefinitions, selectedCourseId]);
 
+  // Unique Result / Grade options for the selected course (counts reflect current battery filter)
+  const availableGradeOptions = useMemo(() => {
+    const courseRecordsForCourse = syncedCourseRecords.filter((cr) => cr.courseId === selectedCourseId);
+    const allGradesSet = new Set<string>();
+    const counts = new Map<string, number>();
+    let totalMatchingBty = 0;
+
+    courseRecordsForCourse.forEach((cr) => {
+      const key = (cr.grade || '').trim() || '__empty__';
+      allGradesSet.add(key);
+      if (btyFilter === 'All' || matchesBatteryFilter(cr.battery, btyFilter)) {
+        totalMatchingBty++;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    });
+
+    const options = Array.from(allGradesSet)
+      .sort((a, b) => {
+        if (a === '__empty__') return 1;
+        if (b === '__empty__') return -1;
+        return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+      })
+      .map((value) => ({
+        value,
+        label: value === '__empty__' ? '(ফাঁকা / নেই)' : value,
+        count: counts.get(value) || 0,
+      }));
+
+    return { options, totalMatchingBty };
+  }, [syncedCourseRecords, selectedCourseId, btyFilter]);
+
+  const filteredGradeOptions = useMemo(() => {
+    const q = gradeDropdownSearch.trim().toLowerCase();
+    if (!q) return availableGradeOptions.options;
+    return availableGradeOptions.options.filter(
+      (opt) => opt.label.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q)
+    );
+  }, [availableGradeOptions.options, gradeDropdownSearch]);
+
   // Qualified Soldiers list for Selected Course (synced live with main personnel DB)
   const selectedCourseRoster = useMemo(() => {
     let list = syncedCourseRecords.filter((cr) => cr.courseId === selectedCourseId);
 
     if (btyFilter !== 'All') {
       list = list.filter((cr) => matchesBatteryFilter(cr.battery, btyFilter));
+    }
+
+    if (gradeFilter !== 'All') {
+      list = list.filter((cr) => {
+        const key = (cr.grade || '').trim() || '__empty__';
+        return key === gradeFilter;
+      });
     }
 
     if (rosterSearch.trim()) {
@@ -481,7 +593,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
     }
 
     return list;
-  }, [syncedCourseRecords, selectedCourseId, btyFilter, rosterSearch, findPerson]);
+  }, [syncedCourseRecords, selectedCourseId, btyFilter, gradeFilter, rosterSearch, findPerson]);
 
   const courseBtyCounts = useMemo(() => {
     const counts: Record<string, number> = {
@@ -648,7 +760,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
       startDate: assignStartDate || undefined,
       endDate: assignEndDate || undefined,
       authority: assignAuthority.trim() || undefined,
-      remarks: assignRemarks.trim() || undefined,
+      runningCourseRemarks: assignRemarks.trim() || undefined,
     });
     setIsAssignCourseModalOpen(false);
   };
@@ -665,7 +777,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
     setInlineRunningStartDate(item.startDate || '');
     setInlineRunningEndDate(item.endDate || '');
     setInlineRunningAuthority(item.authority || '');
-    setInlineRunningRemarks(item.remarks || '');
+    setInlineRunningRemarks(p.runningCourseRemarks || '');
   };
 
   const saveInlineEditRunningCourse = (person: Personnel) => {
@@ -679,7 +791,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
       startDate: inlineRunningStartDate || undefined,
       endDate: inlineRunningEndDate || undefined,
       authority: inlineRunningAuthority.trim() || undefined,
-      remarks: inlineRunningRemarks.trim() || undefined,
+      runningCourseRemarks: inlineRunningRemarks.trim() || undefined,
     });
     setInlineRunningPersonId(null);
   };
@@ -722,7 +834,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
     setFormLocation(item.institutionOrDetails || item.courseTitle || targetDef.defaultLocation);
     setFormGrade('Qualified (Grade A)');
     setFormAuthority(item.authority || '');
-    setFormRemarks(item.remarks || `${item.courseTitle} সম্পন্ন`);
+    setFormRemarks(p.runningCourseRemarks || `${item.courseTitle} সম্পন্ন`);
     setIsAddModalOpen(true);
   };
 
@@ -1116,10 +1228,10 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                 onClick={() => handleSwitchDirectoryTab('running')}
                 className={`text-xs font-mono font-bold px-2.5 py-0.5 rounded border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
                   activeDirectoryTab === 'running'
-                    ? 'bg-amber-600 text-white border-amber-500 shadow-xs'
+                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-xs'
                     : isLight
-                    ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
-                    : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
+                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
+                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
                 }`}
                 title="বর্তমানে যারা কোর্স বা ক্যাডারে আছেন তাদের তালিকা দেখুন"
               >
@@ -1247,10 +1359,10 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               onClick={() => handleSwitchDirectoryTab('running')}
               className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                 activeDirectoryTab === 'running'
-                  ? 'bg-amber-600 text-white shadow-xs'
+                  ? 'bg-emerald-600 text-white shadow-xs'
                   : isLight
-                  ? 'text-amber-800 hover:text-amber-950 hover:bg-amber-50'
-                  : 'text-amber-300 hover:text-amber-200 hover:bg-amber-950/50'
+                  ? 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
               title="এখন যারা কোর্সে আছে"
             >
@@ -1258,10 +1370,10 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               <span
                 className={`text-[10px] font-mono px-1 py-0.5 rounded ${
                   activeDirectoryTab === 'running'
-                    ? 'bg-amber-700/80 text-amber-50'
+                    ? 'bg-emerald-700/80 text-emerald-50'
                     : isLight
-                    ? 'bg-amber-100 text-amber-900'
-                    : 'bg-amber-500/20 text-amber-300'
+                    ? 'bg-slate-200 text-slate-700'
+                    : 'bg-slate-800 text-slate-300'
                 }`}
               >
                 {currentlyOnCourseList.length}
@@ -1275,11 +1387,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               type="button"
               onClick={() => setIsMobileCourseDropdownOpen((prev) => !prev)}
               className={`w-full p-2.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                activeDirectoryTab === 'running'
-                  ? isLight
-                    ? 'bg-amber-50/80 border-amber-500/60 text-slate-900'
-                    : 'bg-slate-950 border-amber-500/50 text-white'
-                  : isLight
+                isLight
                   ? 'bg-emerald-50/70 border-emerald-500/60 text-slate-900'
                   : 'bg-slate-950 border-emerald-500/50 text-white'
               }`}
@@ -1287,13 +1395,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               <div className="min-w-0 flex-1">
                 <div
                   className={`text-xs font-bold truncate ${
-                    activeDirectoryTab === 'running'
-                      ? isLight
-                        ? 'text-amber-900'
-                        : 'text-amber-400'
-                      : isLight
-                      ? 'text-emerald-900'
-                      : 'text-emerald-400'
+                    isLight ? 'text-emerald-900' : 'text-emerald-400'
                   }`}
                 >
                   {activeDirectoryTab === 'running'
@@ -1311,11 +1413,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               <div className="flex items-center gap-1.5 shrink-0">
                 <span
                   className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
-                    activeDirectoryTab === 'running'
-                      ? isLight
-                        ? 'bg-amber-100 text-amber-900 border-amber-300'
-                        : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                      : isLight
+                    isLight
                       ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
                       : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   }`}
@@ -1326,9 +1424,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                   জন
                 </span>
                 <ChevronDown
-                  className={`w-4 h-4 transition-transform ${
-                    activeDirectoryTab === 'running' ? 'text-amber-500' : 'text-emerald-500'
-                  } ${isMobileCourseDropdownOpen ? 'rotate-180' : ''}`}
+                  className={`w-4 h-4 text-emerald-500 transition-transform ${isMobileCourseDropdownOpen ? 'rotate-180' : ''}`}
                 />
               </div>
             </button>
@@ -1365,15 +1461,25 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         className={`p-2 rounded-lg border cursor-pointer flex items-center justify-between gap-2 ${
                           selectedRunningCourseFilter === '__all__'
                             ? isLight
-                              ? 'bg-amber-50 border-amber-500'
-                              : 'bg-slate-800 border-amber-500/70'
+                              ? 'bg-emerald-50 border-emerald-500'
+                              : 'bg-slate-800 border-emerald-500/70'
                             : isLight
                             ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
                             : 'bg-slate-900/70 border-slate-800 hover:bg-slate-800/50'
                         }`}
                       >
                         <div className="text-xs font-bold truncate">সকল চলমান কোর্স / ক্যাডার</div>
-                        <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500">
+                        <span
+                          className={`text-[11px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                            selectedRunningCourseFilter === '__all__'
+                              ? isLight
+                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : isLight
+                              ? 'bg-white text-slate-700 border-slate-200'
+                              : 'bg-slate-900 text-slate-300 border-slate-800'
+                          }`}
+                        >
                           {currentlyOnCourseList.length} জন
                         </span>
                       </div>
@@ -1387,15 +1493,25 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                           className={`p-2 rounded-lg border cursor-pointer flex items-center justify-between gap-2 ${
                             selectedRunningCourseFilter === g.title
                               ? isLight
-                                ? 'bg-amber-50 border-amber-500'
-                                : 'bg-slate-800 border-amber-500/70'
+                                ? 'bg-emerald-50 border-emerald-500'
+                                : 'bg-slate-800 border-emerald-500/70'
                               : isLight
                               ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
                               : 'bg-slate-900/70 border-slate-800 hover:bg-slate-800/50'
                           }`}
                         >
                           <div className="text-xs font-semibold truncate">{g.title}</div>
-                          <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-500/15">
+                          <span
+                            className={`text-[11px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                              selectedRunningCourseFilter === g.title
+                                ? isLight
+                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : isLight
+                                ? 'bg-white text-slate-700 border-slate-200'
+                                : 'bg-slate-900 text-slate-300 border-slate-800'
+                            }`}
+                          >
                             {g.count} জন
                           </span>
                         </div>
@@ -1566,11 +1682,11 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 ${
                       selectedRunningCourseFilter === '__all__'
                         ? isLight
-                          ? 'bg-amber-50 border-amber-500 shadow-xs'
-                          : 'bg-slate-800 border-amber-500/70 shadow-xs'
+                          ? 'bg-emerald-50 border-emerald-500 shadow-xs'
+                          : 'bg-slate-800 border-emerald-500/70 shadow-xs'
                         : isLight
-                        ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                        : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40'
+                        ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40 hover:border-slate-700'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
@@ -1578,8 +1694,8 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         className={`text-xs font-bold truncate ${
                           selectedRunningCourseFilter === '__all__'
                             ? isLight
-                              ? 'text-amber-900'
-                              : 'text-amber-300'
+                              ? 'text-emerald-900'
+                              : 'text-emerald-400'
                             : isLight
                             ? 'text-slate-900'
                             : 'text-white'
@@ -1591,19 +1707,26 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         যারা এখন কোর্সে আছে (সকল তালিকা)
                       </div>
                     </div>
-                    <span
-                      className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
-                        selectedRunningCourseFilter === '__all__'
-                          ? isLight
-                            ? 'bg-amber-100 text-amber-900 border-amber-300'
-                            : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                          : isLight
-                          ? 'bg-white text-slate-700 border-slate-200'
-                          : 'bg-slate-900 text-slate-300 border-slate-800'
-                      }`}
-                    >
-                      {currentlyOnCourseList.length} জন
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
+                          selectedRunningCourseFilter === '__all__'
+                            ? isLight
+                              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                              : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : isLight
+                            ? 'bg-white text-slate-700 border-slate-200'
+                            : 'bg-slate-900 text-slate-300 border-slate-800'
+                        }`}
+                      >
+                        {currentlyOnCourseList.length} জন
+                      </span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          selectedRunningCourseFilter === '__all__' ? 'text-emerald-500 translate-x-0.5' : isLight ? 'text-slate-400' : 'text-slate-600'
+                        }`}
+                      />
+                    </div>
                   </div>
 
                   {runningCourseGroups.map((g) => {
@@ -1618,11 +1741,11 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 ${
                           isSelected
                             ? isLight
-                              ? 'bg-amber-50 border-amber-500 shadow-xs'
-                              : 'bg-slate-800 border-amber-500/70 shadow-xs'
+                              ? 'bg-emerald-50 border-emerald-500 shadow-xs'
+                              : 'bg-slate-800 border-emerald-500/70 shadow-xs'
                             : isLight
-                            ? 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                            : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40'
+                            ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
+                            : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40 hover:border-slate-700'
                         }`}
                       >
                         <div className="min-w-0 flex-1">
@@ -1630,8 +1753,8 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                             className={`text-xs font-semibold truncate ${
                               isSelected
                                 ? isLight
-                                  ? 'text-amber-900 font-bold'
-                                  : 'text-amber-300 font-bold'
+                                  ? 'text-emerald-900 font-bold'
+                                  : 'text-emerald-400 font-bold'
                                 : isLight
                                 ? 'text-slate-900'
                                 : 'text-white'
@@ -1648,8 +1771,8 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                             className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
                               isSelected
                                 ? isLight
-                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                                 : isLight
                                 ? 'bg-white text-slate-700 border-slate-200'
                                 : 'bg-slate-900 text-slate-300 border-slate-800'
@@ -1659,7 +1782,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                           </span>
                           <ChevronRight
                             className={`w-3.5 h-3.5 transition-transform ${
-                              isSelected ? 'text-amber-500 translate-x-0.5' : isLight ? 'text-slate-400' : 'text-slate-600'
+                              isSelected ? 'text-emerald-500 translate-x-0.5' : isLight ? 'text-slate-400' : 'text-slate-600'
                             }`}
                           />
                         </div>
@@ -1824,12 +1947,12 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         : selectedRunningCourseFilter}
                     </h3>
                     <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
-                      isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                     }`}>
                       {runningCourseRoster.length} জন এখন কোর্সে আছে
                     </span>
                     <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                      isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-200' : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                      isLight ? 'bg-slate-100 text-slate-700 border-slate-300' : 'bg-slate-800 text-slate-300 border-slate-700'
                     }`}>
                       Live Unit DB
                     </span>
@@ -1868,7 +1991,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     <button
                       type="button"
                       onClick={handleOpenAssignCourseModal}
-                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>কোর্সে পাঠান</span>
@@ -1889,14 +2012,14 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                       onClick={() => setBtyFilter(b)}
                       className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer inline-flex items-center gap-1 ${
                         btyFilter === b
-                          ? 'bg-amber-600 text-white font-semibold'
+                          ? 'bg-emerald-600 text-white font-semibold'
                           : isLight
                           ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
                           : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
                       }`}
                     >
                       <span>{b === 'All' ? 'সব' : b.replace(' Bty', '')}</span>
-                      <span className={`text-[10px] font-mono ${btyFilter === b ? 'text-amber-100' : 'opacity-70'}`}>
+                      <span className={`text-[10px] font-mono ${btyFilter === b ? 'text-emerald-100' : 'opacity-70'}`}>
                         ({runningBtyCounts[b] || 0})
                       </span>
                     </button>
@@ -1910,7 +2033,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     placeholder="সেনা নং, নাম বা কোর্স খুঁজুন..."
                     value={rosterSearch}
                     onChange={(e) => setRosterSearch(e.target.value)}
-                    className={`pl-8 pr-2.5 py-1 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full sm:w-56 ${
+                    className={`pl-8 pr-2.5 py-1 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full sm:w-56 ${
                       isLight
                         ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
                         : 'bg-slate-900 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -1938,7 +2061,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                         setRosterSearch('');
                         setSelectedRunningCourseFilter('__all__');
                       }}
-                      className="px-3 py-1 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors cursor-pointer"
+                      className="px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
                     >
                       ফিল্টার রিসেট করুন
                     </button>
@@ -1953,6 +2076,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                       }`}>
                         <th className="py-2.5 px-3 w-10 text-center">#</th>
                         <th className="py-2.5 px-3">সেনা নং</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                         <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                         <th className="py-2.5 px-3">ব্যাটারী</th>
                         <th className="py-2.5 px-3">চলমান কোর্স / ক্যাডার ও স্থান</th>
@@ -1973,16 +2097,17 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                               key={p.id}
                               className={
                                 isLight
-                                  ? 'bg-amber-50 border-y border-amber-300 shadow-inner'
-                                  : 'bg-amber-950/40 border-y border-amber-500/60 shadow-inner'
+                                  ? 'bg-emerald-50 border-y border-emerald-300 shadow-inner'
+                                  : 'bg-emerald-950/30 border-y border-emerald-500/60 shadow-inner'
                               }
                             >
                               <td className="py-2 px-3 text-center font-mono text-[11px]">{idx + 1}</td>
                               <td className="py-2 px-3 font-mono font-bold whitespace-nowrap">{p.snkNo}</td>
+                              <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{p.batch || '—'}</td>
                               <td className="py-2 px-3 whitespace-nowrap">
                                 <div className="flex items-center gap-2">
                                   <RankBadge rank={p.rk} trade={p.trade} size="sm" />
-                                  <span className="font-semibold">{p.name}</span>
+                                  <span className="font-semibold">{formatPersonName(p.name)}</span>
                                 </div>
                               </td>
                               <td className="py-2 px-3 whitespace-nowrap font-mono">{p.battery}</td>
@@ -1993,7 +2118,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                   value={inlineRunningLocation}
                                   onChange={(e) => setInlineRunningLocation(e.target.value)}
                                   placeholder="কোর্স ও প্রতিষ্ঠান"
-                                  className={`w-full min-w-[180px] border border-amber-500 rounded px-2 py-1 text-xs focus:outline-none ${
+                                  className={`w-full min-w-[180px] border border-emerald-500 rounded px-2 py-1 text-xs focus:outline-none ${
                                     isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
                                   }`}
                                 />
@@ -2004,7 +2129,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                     type="date"
                                     value={inlineRunningStartDate}
                                     onChange={(e) => setInlineRunningStartDate(e.target.value)}
-                                    className={`border border-amber-500 rounded px-1.5 py-0.5 text-[11px] font-mono ${
+                                    className={`border border-emerald-500 rounded px-1.5 py-0.5 text-[11px] font-mono ${
                                       isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
                                     }`}
                                   />
@@ -2012,7 +2137,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                     type="date"
                                     value={inlineRunningEndDate}
                                     onChange={(e) => setInlineRunningEndDate(e.target.value)}
-                                    className={`border border-amber-500 rounded px-1.5 py-0.5 text-[11px] font-mono ${
+                                    className={`border border-emerald-500 rounded px-1.5 py-0.5 text-[11px] font-mono ${
                                       isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
                                     }`}
                                   />
@@ -2024,7 +2149,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                   value={inlineRunningAuthority}
                                   onChange={(e) => setInlineRunningAuthority(e.target.value)}
                                   placeholder="অথরিটি"
-                                  className={`w-full min-w-[120px] border border-amber-500 rounded px-2 py-1 text-[11px] ${
+                                  className={`w-full min-w-[120px] border border-emerald-500 rounded px-2 py-1 text-[11px] ${
                                     isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
                                   }`}
                                 />
@@ -2035,7 +2160,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                   value={inlineRunningRemarks}
                                   onChange={(e) => setInlineRunningRemarks(e.target.value)}
                                   placeholder="মন্তব্য"
-                                  className={`w-full min-w-[130px] border border-amber-500 rounded px-2 py-1 text-[11px] ${
+                                  className={`w-full min-w-[130px] border border-emerald-500 rounded px-2 py-1 text-[11px] ${
                                     isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
                                   }`}
                                 />
@@ -2074,8 +2199,11 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                             <td className="py-2.5 px-3 text-center font-mono text-[11px] text-slate-500">
                               {idx + 1}
                             </td>
-                            <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
+                            <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                               {p.snkNo}
+                            </td>
+                            <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                              {p.batch || '—'}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <div className="flex items-center gap-2">
@@ -2084,11 +2212,11 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                   type="button"
                                   onClick={() => onViewDossier(p)}
                                   className={`font-medium hover:underline cursor-pointer text-left transition-colors ${
-                                    isLight ? 'text-slate-900 hover:text-amber-700' : 'text-white hover:text-amber-300'
+                                    isLight ? 'text-slate-900 hover:text-emerald-700' : 'text-white hover:text-emerald-400'
                                   }`}
                                   title="ক্লিক করে ডসিয়ার দেখুন"
                                 >
-                                  {p.name}
+                                  {formatPersonName(p.name)}
                                 </button>
                               </div>
                             </td>
@@ -2112,29 +2240,23 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                 </div>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className={`inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded border ${
-                                isLight
-                                  ? 'bg-cyan-50 text-cyan-900 border-cyan-200'
-                                  : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
-                              }`}>
-                                <Calendar className="w-3 h-3 shrink-0" />
+                            <td className={`py-2.5 px-3 font-mono whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                              <div className="flex items-center gap-1 text-[11px]">
+                                <Calendar className="w-3 h-3 text-emerald-500 shrink-0" />
                                 <span>{item.scheduleText || 'চলমান'}</span>
-                              </span>
+                              </div>
                             </td>
                             <td className={`py-2.5 px-3 text-[11px] max-w-[150px] truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                               {item.authority || '—'}
                             </td>
                             <td className="py-2 px-3">
                               <InlineRemarksCell
-                                value={item.remarks || p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                                value={p.runningCourseRemarks || ''}
                                 isLight={isLight}
                                 readOnly={isGuest}
                                 onSave={(val) => {
                                   updatePersonnel(p.id, {
-                                    outOfUnitRemarks: val || undefined,
-                                    remarks: val || undefined,
-                                    rmk: val || undefined,
+                                    runningCourseRemarks: val || undefined,
                                   });
                                   showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                                 }}
@@ -2154,7 +2276,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                   <button
                                     type="button"
                                     onClick={() => startInlineEditRunningCourse(item)}
-                                    className="p-1.5 rounded hover:bg-amber-500/20 text-slate-500 hover:text-amber-400 transition-colors cursor-pointer"
+                                    className="p-1.5 rounded hover:bg-emerald-500/20 text-slate-500 hover:text-emerald-400 transition-colors cursor-pointer"
                                     title="তথ্য এডিট করুন"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
@@ -2162,7 +2284,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                                   <button
                                     type="button"
                                     onClick={() => handleReturnFromRunningCourse(p)}
-                                    className="p-1.5 rounded hover:bg-cyan-500/20 text-slate-500 hover:text-cyan-400 transition-colors cursor-pointer"
+                                    className="p-1.5 rounded hover:bg-emerald-500/20 text-slate-500 hover:text-emerald-400 transition-colors cursor-pointer"
                                     title="কোর্স শেষে ইউনিটে ফেরত আনুন"
                                   >
                                     <RotateCcw className="w-3.5 h-3.5" />
@@ -2331,21 +2453,41 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
               ))}
             </div>
 
-            {/* Roster Search */}
-            <div className="relative">
-              <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} />
-              <input
-                type="text"
-                placeholder="সেনা নং, নাম বা স্থান খুঁজুন..."
-                value={rosterSearch}
-                onChange={(e) => setRosterSearch(e.target.value)}
-                className={`pl-8 pr-2.5 py-1 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full sm:w-56 ${
-                  isLight
-                    ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
-                    : 'bg-slate-900 border-slate-800 text-slate-200 placeholder-slate-500'
-                }`}
-              />
-            </div>
+              {/* Roster Search & Active Result Chip */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {gradeFilter !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => setGradeFilter('All')}
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      isLight
+                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300 hover:bg-emerald-200/80'
+                        : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                    }`}
+                    title="ফলাফল ফিল্টার সরান"
+                  >
+                    <Filter className="w-3 h-3" />
+                    <span className="max-w-[140px] truncate">
+                      {gradeFilter === '__empty__' ? '(ফাঁকা)' : gradeFilter}
+                    </span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                <div className="relative">
+                  <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} />
+                  <input
+                    type="text"
+                    placeholder="সেনা নং, নাম বা স্থান খুঁজুন..."
+                    value={rosterSearch}
+                    onChange={(e) => setRosterSearch(e.target.value)}
+                    className={`pl-8 pr-2.5 py-1 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full sm:w-56 ${
+                      isLight
+                        ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
+                        : 'bg-slate-900 border-slate-800 text-slate-200 placeholder-slate-500'
+                    }`}
+                  />
+                </div>
+              </div>
           </div>
 
           {/* Detailed Table */}
@@ -2361,20 +2503,21 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                 <GraduationCap className="w-5 h-5" />
               </div>
               <p className={`text-xs font-medium ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                {btyFilter !== 'All' || rosterSearch.trim()
-                  ? `${btyFilter !== 'All' ? `${btyFilter}-তে ` : ''}${rosterSearch.trim() ? `"${rosterSearch.trim()}" অনুযায়ী ` : ''}এই কোর্সের কোনো উত্তীর্ণ সৈনিক পাওয়া যায়নি`
+                {btyFilter !== 'All' || gradeFilter !== 'All' || rosterSearch.trim()
+                  ? `${btyFilter !== 'All' ? `${btyFilter}-তে ` : ''}${gradeFilter !== 'All' ? `ফলাফল "${gradeFilter === '__empty__' ? 'ফাঁকা' : gradeFilter}" ` : ''}${rosterSearch.trim() ? `"${rosterSearch.trim()}" অনুযায়ী ` : ''}এই কোর্সের কোনো উত্তীর্ণ সৈনিক পাওয়া যায়নি`
                   : 'Supabase `course_cadre` টেবিলে এই কোর্সের কোনো উত্তীর্ণ সৈনিক তালিকাভুক্ত নেই'}
               </p>
               <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-500'}`}>
-                {btyFilter !== 'All' || rosterSearch.trim()
+                {btyFilter !== 'All' || gradeFilter !== 'All' || rosterSearch.trim()
                   ? `এই কোর্সে মোট ${courseBtyCounts.All || 0} জন তালিকাভুক্ত রয়েছে। ফিল্টার পরিবর্তন করে দেখুন।`
                   : 'উপরে “সৈনিক যুক্ত করুন” বাটনে ক্লিক করে Supabase-এ নতুন কোয়ালিফিকেশন যুক্ত করুন।'}
               </p>
-              {(btyFilter !== 'All' || rosterSearch.trim()) && (
+              {(btyFilter !== 'All' || gradeFilter !== 'All' || rosterSearch.trim()) && (
                 <button
                   type="button"
                   onClick={() => {
                     setBtyFilter('All');
+                    setGradeFilter('All');
                     setRosterSearch('');
                   }}
                   className="px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
@@ -2392,12 +2535,49 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                   }`}>
                     <th className="py-2.5 px-3 w-10 text-center">#</th>
                     <th className="py-2.5 px-3">সেনা নং</th>
+                    <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                     <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                     <th className="py-2.5 px-3">ব্যাটারী</th>
                     <th className="py-2.5 px-3">বর্তমান স্টেটাস</th>
                     <th className="py-2.5 px-3">কবে করেছে (তারিখ)</th>
                     <th className="py-2.5 px-3">কোথায় করেছে (স্থান / প্রতিষ্ঠান)</th>
-                    <th className="py-2.5 px-3">ফলাফল / গ্রেড</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">
+                      <button
+                        ref={gradeDropdownTriggerRef}
+                        type="button"
+                        onClick={toggleGradeDropdown}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors cursor-pointer normal-case tracking-normal font-sans text-[11px] font-bold ${
+                          gradeFilter !== 'All'
+                            ? isLight
+                              ? 'bg-emerald-100 text-emerald-900 border-emerald-400 shadow-xs'
+                              : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-xs'
+                            : isGradeDropdownOpen
+                            ? isLight
+                              ? 'bg-white text-slate-900 border-emerald-400 shadow-xs'
+                              : 'bg-slate-900 text-white border-emerald-500/50 shadow-xs'
+                            : isLight
+                            ? 'bg-transparent border-transparent text-slate-700 hover:bg-slate-200/80 hover:border-slate-300'
+                            : 'bg-transparent border-transparent text-slate-300 hover:bg-slate-800 hover:border-slate-700'
+                        }`}
+                        title="ফলাফল / গ্রেড অনুযায়ী ফিল্টার করুন"
+                      >
+                        <span>ফলাফল / গ্রেড</span>
+                        {gradeFilter !== 'All' && (
+                          <span
+                            className={`px-1 py-0.2 rounded text-[10px] font-mono max-w-[70px] truncate ${
+                              isLight ? 'bg-emerald-600 text-white' : 'bg-emerald-500/40 text-emerald-100'
+                            }`}
+                          >
+                            {gradeFilter === '__empty__' ? 'ফাঁকা' : gradeFilter}
+                          </span>
+                        )}
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                            gradeFilter !== 'All' ? 'text-emerald-600 dark:text-emerald-300' : 'opacity-70'
+                          } ${isGradeDropdownOpen ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                    </th>
                     <th className="py-2.5 px-3">মন্তব্য</th>
                     <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                   </tr>
@@ -2444,6 +2624,9 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                           </td>
                           <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                             {item.snkNo}
+                          </td>
+                          <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {livePerson?.batch || '—'}
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <div className="flex items-center gap-2">
@@ -2597,6 +2780,9 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                             : isLight ? 'text-emerald-700' : 'text-emerald-400'
                         }`}>
                           {item.snkNo}
+                        </td>
+                        <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                          {livePerson?.batch || '—'}
                         </td>
 
                         {/* Rank & Name */}
@@ -3117,7 +3303,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
           }`}>
             <div className={`flex items-center justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
               <h3 className="text-sm font-bold flex items-center gap-2">
-                <Clock className="w-4 h-4 text-amber-500" />
+                <Clock className="w-4 h-4 text-emerald-500" />
                 <span>সদস্যকে চলমান কোর্সে যুক্ত করুন</span>
               </h3>
               <button
@@ -3143,7 +3329,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     }}
                     onFocus={() => setIsAssignSearchFocused(true)}
                     placeholder="সেনা নং, পদবি বা নাম লিখুন..."
-                    className={`w-full pl-8 pr-8 py-2 rounded-lg border focus:outline-none focus:border-amber-500 ${
+                    className={`w-full pl-8 pr-8 py-2 rounded-lg border focus:outline-none focus:border-emerald-500 ${
                       isLight
                         ? 'bg-slate-50 border-slate-300 text-slate-900'
                         : 'bg-slate-950 border-slate-800 text-white'
@@ -3176,11 +3362,11 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                             setIsAssignSearchFocused(false);
                           }}
                           className={`w-full p-2 text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${
-                            isLight ? 'hover:bg-amber-50' : 'hover:bg-slate-800'
+                            isLight ? 'hover:bg-emerald-50' : 'hover:bg-slate-800'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-mono font-bold text-amber-500 shrink-0">{p.snkNo}</span>
+                            <span className="font-mono font-bold text-emerald-500 shrink-0">{p.snkNo}</span>
                             <span className="truncate font-medium">{formatRankTradeName(p.rk, p.trade, p.name)}</span>
                           </div>
                           <span className="text-[10px] font-mono opacity-75 shrink-0">{p.battery}</span>
@@ -3199,7 +3385,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                   value={assignCourseLocation}
                   onChange={(e) => setAssignCourseLocation(e.target.value)}
                   placeholder="যেমন: JNGSC (AC&S, Halishahar) বা বিটিটি (ডিএমটি)"
-                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-emerald-500 ${
                     isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
                   }`}
                   required
@@ -3218,7 +3404,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     type="date"
                     value={assignStartDate}
                     onChange={(e) => setAssignStartDate(e.target.value)}
-                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-emerald-500 ${
                       isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
                     }`}
                   />
@@ -3229,7 +3415,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                     type="date"
                     value={assignEndDate}
                     onChange={(e) => setAssignEndDate(e.target.value)}
-                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                    className={`w-full rounded-lg p-2 border focus:outline-none focus:border-emerald-500 ${
                       isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
                     }`}
                   />
@@ -3243,7 +3429,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                   value={assignAuthority}
                   onChange={(e) => setAssignAuthority(e.target.value)}
                   placeholder="e.g. AHQ Trg Letter / Unit Part II Order"
-                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-emerald-500 ${
                     isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
                   }`}
                 />
@@ -3256,7 +3442,7 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                   value={assignRemarks}
                   onChange={(e) => setAssignRemarks(e.target.value)}
                   placeholder="মন্তব্য লিখুন..."
-                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-amber-500 ${
+                  className={`w-full rounded-lg p-2 border focus:outline-none focus:border-emerald-500 ${
                     isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-white'
                   }`}
                 />
@@ -3274,12 +3460,130 @@ export const CourseQualificationPage: React.FC<CourseQualificationPageProps> = (
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer shadow-sm"
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer shadow-sm"
                 >
                   কোর্সে যুক্ত করুন
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Searchable Result / Grade Column Filter Dropdown (rendered fixed to avoid table scroll clipping) */}
+      {isGradeDropdownOpen && gradeDropdownPos && (
+        <div
+          ref={gradeDropdownMenuRef}
+          style={{ top: gradeDropdownPos.top, left: gradeDropdownPos.left }}
+          className={`fixed z-50 w-[236px] rounded-xl border shadow-2xl p-2 space-y-1.5 ${
+            isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-slate-700 text-slate-100'
+          }`}
+        >
+          <div className="relative">
+            <Search className={`w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} />
+            <input
+              type="text"
+              autoFocus
+              value={gradeDropdownSearch}
+              onChange={(e) => setGradeDropdownSearch(e.target.value)}
+              placeholder="ফলাফল খুঁজুন (A, B+, B...)"
+              className={`w-full pl-7 pr-6 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 ${
+                isLight
+                  ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                  : 'bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-500'
+              }`}
+            />
+            {gradeDropdownSearch && (
+              <button
+                type="button"
+                onClick={() => setGradeDropdownSearch('')}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5">
+            {!gradeDropdownSearch.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGradeFilter('All');
+                  setIsGradeDropdownOpen(false);
+                  setGradeDropdownSearch('');
+                }}
+                className={`w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                  gradeFilter === 'All'
+                    ? isLight
+                      ? 'bg-emerald-50 text-emerald-900 font-bold'
+                      : 'bg-emerald-500/20 text-emerald-300 font-bold'
+                    : isLight
+                    ? 'hover:bg-slate-100 text-slate-700'
+                    : 'hover:bg-slate-800 text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  {gradeFilter === 'All' && <Check className="w-3 h-3 text-emerald-500 shrink-0" />}
+                  <span>সব ফলাফল (All)</span>
+                </span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                    isLight ? 'bg-slate-100 text-slate-700' : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {availableGradeOptions.totalMatchingBty}
+                </span>
+              </button>
+            )}
+
+            {filteredGradeOptions.length === 0 ? (
+              <div className={`py-3 text-center text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                কোনো ফলাফল পাওয়া যায়নি
+              </div>
+            ) : (
+              filteredGradeOptions.map((opt) => {
+                const isSelected = gradeFilter === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setGradeFilter(opt.value);
+                      setIsGradeDropdownOpen(false);
+                      setGradeDropdownSearch('');
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      isSelected
+                        ? isLight
+                          ? 'bg-emerald-50 text-emerald-900 font-bold'
+                          : 'bg-emerald-500/20 text-emerald-300 font-bold'
+                        : isLight
+                        ? 'hover:bg-slate-100 text-slate-800'
+                        : 'hover:bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      {isSelected && <Check className="w-3 h-3 text-emerald-500 shrink-0" />}
+                      <span className="truncate">{opt.label}</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                        isSelected
+                          ? isLight
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-emerald-500/30 text-emerald-200'
+                          : isLight
+                          ? 'bg-slate-100 text-slate-700'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      {opt.count}
+                    </span>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
       )}

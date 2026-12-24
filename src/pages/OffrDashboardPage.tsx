@@ -417,6 +417,7 @@ export const OffrDashboardPage: React.FC<OffrDashboardPageProps> = ({
                       : 'bg-slate-950 text-slate-400 border-slate-800'
                   }`}>
                     <th className="p-3">BA / P.No</th>
+                    <th className="p-3 text-center whitespace-nowrap">Batch</th>
                     <th className="p-3">Rank, Trade & Name</th>
                     <th className="p-3">Sub-Unit</th>
                     <th className="p-3">Appointment / Role</th>
@@ -434,6 +435,7 @@ export const OffrDashboardPage: React.FC<OffrDashboardPageProps> = ({
                       className={`transition-colors ${isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}`}
                     >
                       <td className={`p-3 font-mono font-bold ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>{offr.snkNo}</td>
+                      <td className={`p-3 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{offr.batch || '—'}</td>
                       <td className={`p-3 font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                         <div className="flex items-center gap-2">
                           <RankBadge rank={offr.rk} trade={offr.trade} size="sm" />

@@ -318,6 +318,7 @@ interface AppContextType {
       endDate?: string;
       authority?: string;
       remarks?: string;
+      runningCourseRemarks?: string;
     }
   ) => void;
   cancelOutOfUnit: (personnelId: string) => void;
@@ -4661,13 +4662,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         outOfUnitEndDate: undefined,
         outOfUnitAuthority: undefined,
         outOfUnitRemarks: undefined,
+        runningCourseRemarks: undefined,
         location: undefined,
         startDate: undefined,
         endDate: undefined,
         durationDays: undefined,
         remainingDays: undefined,
         authority: undefined,
-        remarks: undefined,
         leaveType: undefined,
         leaveFrom: undefined,
         leaveTo: undefined,
@@ -4718,7 +4719,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         endDate: endDate ?? targetBefore?.endDate,
         durationDays: durationDays ?? targetBefore?.durationDays,
         authority: authority ?? targetBefore?.authority,
-        remarks: remarks ?? targetBefore?.remarks,
         outOfUnitLocation: location ?? targetBefore?.outOfUnitLocation,
         outOfUnitStartDate: startDate ?? targetBefore?.outOfUnitStartDate,
         outOfUnitEndDate: endDate ?? targetBefore?.outOfUnitEndDate,
@@ -4890,6 +4890,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       endDate?: string;
       authority?: string;
       remarks?: string;
+      runningCourseRemarks?: string;
     }
   ) => {
     if (isGuest) {
@@ -4919,13 +4920,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       outOfUnitStartDate: details.startDate,
       outOfUnitEndDate: details.endDate,
       outOfUnitAuthority: details.authority,
-      outOfUnitRemarks: details.remarks,
+      ...(Object.prototype.hasOwnProperty.call(details, 'remarks')
+        ? { outOfUnitRemarks: details.remarks }
+        : {}),
+      ...(Object.prototype.hasOwnProperty.call(details, 'runningCourseRemarks')
+        ? { runningCourseRemarks: details.runningCourseRemarks }
+        : {}),
       durationDays,
       location: details.location,
       startDate: details.startDate,
       endDate: details.endDate,
       authority: details.authority,
-      remarks: details.remarks,
       statusDetails: `${category}${details.location ? ` - ${details.location}` : ''}${
         durationDays ? ` (${durationDays} Days)` : ''
       }`,
@@ -5038,6 +5043,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       outOfUnitEndDate: null,
       outOfUnitAuthority: null,
       outOfUnitRemarks: null,
+      runningCourseRemarks: null,
       statusDetails: null,
       durationDays: null,
       remainingDays: null,
@@ -5045,7 +5051,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       startDate: null,
       endDate: null,
       authority: null,
-      remarks: null,
       leaveType: null,
       leaveFrom: null,
       leaveTo: null,
@@ -5074,6 +5079,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       outOfUnitEndDate: undefined,
       outOfUnitAuthority: undefined,
       outOfUnitRemarks: undefined,
+      runningCourseRemarks: undefined,
       statusDetails: undefined,
       durationDays: undefined,
       remainingDays: undefined,
@@ -5081,7 +5087,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       startDate: undefined,
       endDate: undefined,
       authority: undefined,
-      remarks: undefined,
       leaveType: undefined,
       leaveFrom: undefined,
       leaveTo: undefined,

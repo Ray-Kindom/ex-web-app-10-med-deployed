@@ -500,6 +500,7 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
                   }`}>
                     <tr>
                       <th className="py-2.5 px-3">নাম্বার (Number)</th>
+                      <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                       <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম (Rank, Trade & Name)</th>
                       <th className="py-2.5 px-3">কোর্সের নাম (Course Name)</th>
                       <th className="py-2.5 px-3">স্থান (Place)</th>
@@ -521,6 +522,9 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
                           {/* 1. Number */}
                           <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                             {p.snkNo}
+                          </td>
+                          <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {p.batch || '—'}
                           </td>
 
                           {/* 2. Rank & Name */}
@@ -584,14 +588,12 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
                           {/* 8. Remarks */}
                           <td className="py-2 px-3">
                             <InlineRemarksCell
-                              value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                              value={p.runningCourseRemarks || ''}
                               isLight={isLight}
                               readOnly={isGuest}
                               onSave={(val) => {
                                 updatePersonnel(p.id, {
-                                  remarks: val || undefined,
-                                  rmk: val || undefined,
-                                  ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                                  runningCourseRemarks: val || undefined,
                                 });
                                 showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                               }}
@@ -668,16 +670,17 @@ export const BatteryDashboardPage: React.FC<BatteryDashboardPageProps> = ({
 
                   <div className="flex items-center gap-3 shrink-0 ml-2">
                     <InlineRemarksCell
-                      value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                      value={p.outOfUnitCategory ? (p.outOfUnitRemarks || '') : (p.remarks || p.rmk || '')}
                       isLight={isLight}
                       readOnly={isGuest}
                       minWidthClass="w-36 sm:w-44"
                       onSave={(val) => {
-                        updatePersonnel(p.id, {
-                          remarks: val || undefined,
-                          rmk: val || undefined,
-                          ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
-                        });
+                        updatePersonnel(
+                          p.id,
+                          p.outOfUnitCategory
+                            ? { outOfUnitRemarks: val || undefined }
+                            : { remarks: val || undefined, rmk: val || undefined }
+                        );
                         showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                       }}
                     />

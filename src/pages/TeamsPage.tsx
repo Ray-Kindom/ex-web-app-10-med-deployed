@@ -261,7 +261,7 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
           battery: (normalizeBattery(live?.battery || m.battery || 'HQ Bty') || m.battery) as Battery,
           trade: live?.trade || m.trade || '-',
           status: live?.status || m.status || 'Archived',
-          remarks: team.memberRemarks?.[live?.id || m.id] ?? team.memberRemarks?.[m.snkNo] ?? m.remarks ?? live?.remarks ?? live?.rmk ?? '',
+          remarks: team.memberRemarks?.[live?.id || m.id] ?? team.memberRemarks?.[m.snkNo] ?? m.remarks ?? '',
           livePerson: live,
         };
       });
@@ -279,7 +279,7 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
       battery: (normalizeBattery(p.battery || 'HQ Bty') || p.battery) as Battery,
       trade: p.trade || '-',
       status: p.status || 'In Unit',
-      remarks: team.memberRemarks?.[p.id] ?? team.memberRemarks?.[p.snkNo] ?? p.remarks ?? p.rmk ?? '',
+      remarks: team.memberRemarks?.[p.id] ?? team.memberRemarks?.[p.snkNo] ?? '',
       livePerson: p,
     }));
   };
@@ -1339,6 +1339,7 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
                       >
                         <th className="py-2.5 px-3 w-10 text-center">#</th>
                         <th className="py-2.5 px-3">সেনা নং</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                         <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                         <th className="py-2.5 px-3">ব্যাটারী</th>
                         <th className="py-2.5 px-3">বর্তমান স্টেটাস</th>
@@ -1389,6 +1390,9 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({ onViewDossier }) => {
                               }`}
                             >
                               {m.snkNo}
+                            </td>
+                            <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                              {livePerson?.batch || '—'}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <div className="flex items-center gap-2">

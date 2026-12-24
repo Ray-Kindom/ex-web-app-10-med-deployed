@@ -90,6 +90,7 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
   // Inline editing state for Master Personnel Database (No separate window or popup)
   const [inlineEditingPersonId, setInlineEditingPersonId] = useState<string | null>(null);
   const [editSnkNo, setEditSnkNo] = useState('');
+  const [editBatch, setEditBatch] = useState('');
   const [editRank, setEditRank] = useState('');
   const [editName, setEditName] = useState('');
   const [editBattery, setEditBattery] = useState<Battery>('HQ');
@@ -128,6 +129,7 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
 
     setInlineEditingPersonId(person.id);
     setEditSnkNo(person.snkNo || '');
+    setEditBatch(person.batch || '');
     setEditRank(person.rk || '');
     setEditName(person.name || '');
     setEditBattery((normalizeBattery(person.battery || 'HQ Bty') || 'HQ Bty') as Battery);
@@ -156,9 +158,9 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
       return;
     }
 
-    const targetPerson = safePersonnel.find((p) => p.id === personId);
     updatePersonnel(personId, {
       snkNo: editSnkNo.trim(),
+      batch: editBatch.trim() || undefined,
       rk: editRank.trim(),
       name: editName.trim(),
       battery: (normalizeBattery(editBattery) || editBattery) as Battery,
@@ -168,7 +170,6 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
       mobileNo: editMobileNo.trim() || undefined,
       remarks: editRemarks.trim() || undefined,
       rmk: editRemarks.trim() || undefined,
-      ...(targetPerson?.outOfUnitCategory ? { outOfUnitRemarks: editRemarks.trim() || undefined } : {}),
     });
 
     showNotification('পার্সোনেল তথ্য সফলভাবে পরিবর্তন ও সংরক্ষণ করা হয়েছে।');
@@ -224,7 +225,7 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
   const [statusModalPerson, setStatusModalPerson] = useState<Personnel | null>(null);
 
   // Sorting State - Defaults to Military Seniority: Officers -> JCOs -> NCOs -> Soldiers
-  type SortField = 'seniority' | 'snkNo' | 'rk' | 'name' | 'battery' | 'status';
+  type SortField = 'seniority' | 'snkNo' | 'batch' | 'rk' | 'name' | 'battery' | 'status';
   const [sortField, setSortField] = useState<SortField>('seniority');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
 
@@ -426,6 +427,11 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
         }
         const diff = (a.snkNo || '').localeCompare(b.snkNo || '', undefined, { numeric: true, sensitivity: 'base' });
         return sortDirection === 'asc' ? diff : -diff;
+      }
+      if (sortField === 'batch') {
+        const diff = (a.batch || '').localeCompare(b.batch || '', undefined, { numeric: true, sensitivity: 'base' });
+        if (diff !== 0) return sortDirection === 'asc' ? diff : -diff;
+        return comparePersonnelSeniority(a, b, safeRanks);
       }
       if (sortField === 'name') {
         const diff = (a.name || '').localeCompare(b.name || '');
@@ -778,6 +784,20 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
                 </div>
               </th>
               <th
+                onClick={() => toggleSort('batch')}
+                className={`py-3 px-2 w-24 text-center cursor-pointer select-none transition-colors whitespace-nowrap ${isLight ? 'hover:text-slate-950' : 'hover:text-white'}`}
+                title="Click to sort by Batch Number"
+              >
+                <div className="flex items-center justify-center gap-1">
+                  <span>Batch</span>
+                  {sortField === 'batch' ? (
+                    sortDirection === 'asc' ? <ArrowUp className="w-3 h-3 text-rose-400" /> : <ArrowDown className="w-3 h-3 text-rose-400" />
+                  ) : (
+                    <ArrowUpDown className="w-2.5 h-2.5 opacity-30 hover:opacity-100" />
+                  )}
+                </div>
+              </th>
+              <th
                 onClick={() => toggleSort('seniority')}
                 className={`py-3 px-4 min-w-[260px] cursor-pointer select-none transition-colors ${isLight ? 'hover:text-slate-950' : 'hover:text-white'}`}
                 title="Click to sort by Seniority (Rank, Trade & Name together)"
@@ -830,7 +850,7 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
           <tbody className={isLight ? "divide-y divide-slate-200" : "divide-y divide-slate-800/80"}>
             {filteredPersonnel.length === 0 ? (
               <tr>
-                <td colSpan={9} className={`py-12 text-center ${isLight ? 'text-slate-500 bg-slate-50' : 'text-slate-400 bg-slate-900/50'}`}>
+                <td colSpan={10} className={`py-12 text-center ${isLight ? 'text-slate-500 bg-slate-50' : 'text-slate-400 bg-slate-900/50'}`}>
                   <div className="max-w-xs mx-auto space-y-2">
                     <Filter className={`w-8 h-8 mx-auto ${isLight ? 'text-slate-400' : 'text-slate-600'}`} />
                     <p className={`font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>No personnel match current criteria</p>
@@ -869,6 +889,23 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
                           autoFocus
                           className={`w-full border border-amber-500 rounded px-1.5 py-1 text-center font-mono font-bold text-xs focus:outline-none focus:ring-1 focus:ring-amber-400 ${
                             isLight ? 'bg-white text-amber-800' : 'bg-slate-900 text-amber-300'
+                          }`}
+                        />
+                      </td>
+
+                      {/* 2b. Batch No */}
+                      <td className="py-1 px-1 text-center">
+                        <input
+                          type="text"
+                          value={editBatch}
+                          placeholder="Batch"
+                          onChange={(e) => setEditBatch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') saveInlineEdit(person.id);
+                            if (e.key === 'Escape') cancelInlineEdit();
+                          }}
+                          className={`w-full min-w-[68px] border border-amber-500 rounded px-1.5 py-1 text-center font-mono text-xs focus:outline-none focus:ring-1 focus:ring-amber-400 ${
+                            isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
                           }`}
                         />
                       </td>
@@ -1059,6 +1096,11 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
                       {person.snkNo}
                     </td>
 
+                    {/* 2b. Batch No */}
+                    <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                      {person.batch || '—'}
+                    </td>
+
                     {/* 3. Rank, Trade & Name (Combined Together) */}
                     <td className={`py-2.5 px-4 font-semibold whitespace-nowrap ${isLight ? 'text-slate-900' : 'text-white'}`}>
                       <div className="flex items-center gap-2">
@@ -1208,7 +1250,7 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
                     {/* 10. Remarks (Inline Editable) */}
                     <td className="py-2 px-3">
                       <InlineRemarksCell
-                        value={person.outOfUnitRemarks || person.remarks || person.rmk || ''}
+                        value={person.remarks || person.rmk || ''}
                         isLight={isLight}
                         readOnly={!canEditPerson(person)}
                         minWidthClass="min-w-[140px]"
@@ -1216,7 +1258,6 @@ export const PersonnelTable: React.FC<PersonnelTableProps> = ({
                           updatePersonnel(person.id, {
                             remarks: val || undefined,
                             rmk: val || undefined,
-                            ...(person.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
                           });
                           showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                         }}

@@ -1175,17 +1175,47 @@ async function startServer() {
         if (!bucket.deletedTeamIds.includes(t.id)) bucket.deletedTeamIds.push(t.id);
       });
 
-      // Also fetch existing teams_year_% rows so a year emptied out gets updated cleanly instead of leaving stale teams
+      // Also fetch existing teams_year_% rows so:
+      // 1) a year emptied out gets updated cleanly instead of leaving stale teams, and
+      // 2) a stale browser tab saving one team never overwrites a newer updatedAt record of another team.
       const { data: existingYrRows } = await supabase
         .from('parade_records')
-        .select('id, date')
+        .select('id, date, summary')
         .like('id', 'teams_year_%');
 
+      const parseTeamTs = (t: any): number => {
+        const raw = t?.updatedAt || t?.createdAt || '';
+        const ms = raw ? new Date(raw).getTime() : 0;
+        return Number.isFinite(ms) ? ms : 0;
+      };
+
+      const existingActiveById = new Map<string, any>();
       (existingYrRows || []).forEach((r: any) => {
         const yr = Number(r.date || String(r.id).replace('teams_year_', ''));
         if (yr && !byYear.has(yr)) {
           byYear.set(yr, { activeTeams: [], teamHistory: [], deletedTeamIds: [] });
         }
+        const s = r.summary || {};
+        (Array.isArray(s.activeTeams) ? s.activeTeams : []).forEach((t: any) => {
+          if (t && t.id && !t.isDeleted) {
+            existingActiveById.set(String(t.id), { ...t, year: Number(t.year) || yr });
+          }
+        });
+      });
+
+      const deletedAllSet = new Set([
+        ...deletedTeamIds.map(String),
+        ...teamHistory.map((h) => String(h.id)),
+      ]);
+
+      byYear.forEach((bucket) => {
+        bucket.activeTeams = bucket.activeTeams.map((t) => {
+          const existing = existingActiveById.get(String(t.id));
+          if (existing && !deletedAllSet.has(String(t.id)) && parseTeamTs(existing) > parseTeamTs(t)) {
+            return existing;
+          }
+          return t;
+        });
       });
 
       const rowsToUpsert = Array.from(byYear.entries()).map(([yr, bucket]) => ({

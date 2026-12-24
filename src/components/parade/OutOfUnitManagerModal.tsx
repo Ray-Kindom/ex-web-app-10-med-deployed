@@ -163,13 +163,7 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
         person.comdAuthority ||
         ''
     );
-    setInlineRemarks(
-      person.outOfUnitRemarks ||
-        person.remarks ||
-        person.rmk ||
-        person.diagnosis ||
-        ''
-    );
+    setInlineRemarks(person.outOfUnitRemarks || '');
 
     if (person.durationDays) {
       setInlineDurationDays(person.durationDays);
@@ -785,6 +779,7 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                 }`}>
                   <th className="py-3 px-3 w-12 text-center">Sl</th>
                   <th className="py-3 px-3">Army No / BA</th>
+                  <th className="py-3 px-2 text-center whitespace-nowrap">Batch</th>
                   <th className="py-3 px-3">Rank, Trade &amp; Name</th>
                   <th className="py-3 px-3">Bty</th>
                   <th className="py-3 px-3">Destination / Details</th>
@@ -798,7 +793,7 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
               <tbody className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-slate-800/60'}`}>
                 {outOfUnitSoldiers.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-8 text-center text-slate-400">
+                    <td colSpan={11} className="py-8 text-center text-slate-400">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <ArrowRightLeft className="w-8 h-8 text-slate-400 stroke-[1.5]" />
                         <p className="text-sm font-medium">
@@ -849,6 +844,9 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                           {/* 2. Army No */}
                           <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-slate-900' : 'text-white'}`}>
                             {person.snkNo}
+                          </td>
+                          <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {person.batch || '—'}
                           </td>
 
                           {/* 3. Rank, Trade & Name */}
@@ -1035,6 +1033,9 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                         <td className={`py-3 px-3 font-mono font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                           {person.snkNo}
                         </td>
+                        <td className={`py-3 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                          {person.batch || '—'}
+                        </td>
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2">
                             <RankBadge rank={person.rk} trade={person.trade} size="sm" />
@@ -1058,11 +1059,6 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                               </span>
                             )}
                           </div>
-                          {person.batch && (
-                            <span className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-500'}`}>
-                              Batch: {person.batch}
-                            </span>
-                          )}
                         </td>
                         <td className="py-3 px-3">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${
@@ -1102,14 +1098,12 @@ export const OutOfUnitManagerModal: React.FC<OutOfUnitManagerModalProps> = ({
                         </td>
                         <td className="py-2 px-3">
                           <InlineRemarksCell
-                            value={person.outOfUnitRemarks || person.remarks || person.rmk || person.diagnosis || ''}
+                            value={person.outOfUnitRemarks || ''}
                             isLight={isLight}
                             readOnly={isGuest}
                             onSave={(val) => {
                               updatePersonnel(person.id, {
                                 outOfUnitRemarks: val || undefined,
-                                remarks: val || undefined,
-                                rmk: val || undefined,
                               });
                               showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                             }}

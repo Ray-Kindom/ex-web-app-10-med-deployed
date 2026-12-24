@@ -500,6 +500,15 @@ export interface Personnel {
   outOfUnitEndDate?: string;
   outOfUnitAuthority?: string;
   outOfUnitRemarks?: string;
+  // Isolated per-list remarks (never shared across lists)
+  runningCourseRemarks?: string;
+  leaveRemarks?: string;
+  trgRemarks?: {
+    ipft?: string;
+    ret?: string;
+    spdMarch?: string;
+    [key: string]: string | undefined;
+  };
   // Extended state details
   leaveType?: 'P/Lve' | 'C/Lve';
   leaveFrom?: string;

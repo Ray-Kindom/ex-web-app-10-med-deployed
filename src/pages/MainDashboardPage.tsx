@@ -562,6 +562,7 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                 }`}>
                     <tr>
                     <th className="py-2.5 px-3">নাম্বার (Number)</th>
+                    <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                     <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম (Rank, Trade & Name)</th>
                     <th className="py-2.5 px-3">কোর্সের নাম (Course Name)</th>
                     <th className="py-2.5 px-3">স্থান (Place)</th>
@@ -585,6 +586,9 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                           isLight ? 'text-emerald-700' : 'text-emerald-400'
                         }`}>
                           {p.snkNo}
+                        </td>
+                        <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                          {p.batch || '—'}
                         </td>
 
                         {/* 2. Rank & Name */}
@@ -656,14 +660,12 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                         {/* 8. Remarks */}
                         <td className="py-2 px-3">
                           <InlineRemarksCell
-                            value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                            value={p.runningCourseRemarks || ''}
                             isLight={isLight}
                             readOnly={isGuest}
                             onSave={(val) => {
                               updatePersonnel(p.id, {
-                                remarks: val || undefined,
-                                rmk: val || undefined,
-                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                                runningCourseRemarks: val || undefined,
                               });
                               showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                             }}
@@ -685,6 +687,7 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                 }`}>
                   <tr>
                     <th className="py-2.5 px-3">সৈনিক নং / Army No</th>
+                    <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                     <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                     <th className="py-2.5 px-2">ব্যাটারি</th>
                     <th className="py-2.5 px-3">অবস্থান / বিবরণ</th>
@@ -721,7 +724,7 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                       p.courseTo ||
                       p.comdTo;
                     const auth = p.outOfUnitAuthority || p.authority || p.comdAuthority;
-                    const rem = p.outOfUnitRemarks || p.remarks || p.rmk || p.diagnosis;
+                    const rem = p.outOfUnitRemarks || '';
                     const durInfo = computeOutOfUnitDuration(startDate, endDate, p.admissionDate);
 
                     return (
@@ -729,6 +732,9 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                         <td className={`py-2.5 px-3 font-bold whitespace-nowrap ${
                           isLight ? 'text-amber-800' : 'text-amber-400'
                         }`}>{p.snkNo}</td>
+                        <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                          {p.batch || '—'}
+                        </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <RankBadge rank={p.rk} trade={p.trade} size="sm" />
@@ -787,14 +793,12 @@ export const MainDashboardPage: React.FC<MainDashboardPageProps> = ({
                         </td>
                         <td className="py-2 px-3 font-sans">
                           <InlineRemarksCell
-                            value={rem || (p.statusDetails && p.statusDetails !== loc ? p.statusDetails : '')}
+                            value={rem}
                             isLight={isLight}
                             readOnly={isGuest}
                             onSave={(val) => {
                               updatePersonnel(p.id, {
-                                remarks: val || undefined,
-                                rmk: val || undefined,
-                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                                outOfUnitRemarks: val || undefined,
                               });
                               showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                             }}

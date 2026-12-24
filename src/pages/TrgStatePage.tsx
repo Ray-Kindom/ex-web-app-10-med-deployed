@@ -1338,7 +1338,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         battery: normBty,
         categoryLabel,
         locationOrDetail: locDetail || '—',
-        remarks: p.remarks || p.rmk || recFailed?.remarks || recPassed?.remarks || '',
+        remarks: p.trgRemarks?.ipft || recFailed?.remarks || recPassed?.remarks || '',
         canUntagField,
       });
     });
@@ -1365,7 +1365,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           battery: normBty,
           categoryLabel: `${res.toUpperCase()} (${rec.boardName || 'বোর্ড'})`,
           locationOrDetail: rec.location || rec.date || '—',
-          remarks: foundP?.remarks || foundP?.rmk || rec.remarks || '',
+          remarks: foundP?.trgRemarks?.ipft || rec.remarks || '',
         });
       });
     }
@@ -1809,7 +1809,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         battery: normBty,
         categoryLabel,
         locationOrDetail: locDetail || '—',
-        remarks: p.remarks || p.rmk || recFailed?.remarks || recPassed?.remarks || '',
+        remarks: p.trgRemarks?.ret || recFailed?.remarks || recPassed?.remarks || '',
         canUntagField,
       });
     });
@@ -1838,7 +1838,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           battery: normBty,
           categoryLabel: `${res.toUpperCase()} (${rec.boardName || 'বোর্ড'})`,
           locationOrDetail: rec.location || rec.date || '—',
-          remarks: foundP?.remarks || foundP?.rmk || rec.remarks || '',
+          remarks: foundP?.trgRemarks?.ret || rec.remarks || '',
         });
       });
     }
@@ -2390,7 +2390,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
         battery: normBty,
         categoryLabel,
         locationOrDetail: locDetail || '—',
-        remarks: p.remarks || p.rmk || '',
+        remarks: p.trgRemarks?.spdMarch || '',
         canUntagField,
       });
     });
@@ -2436,7 +2436,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
           battery: normBty,
           categoryLabel: `${toBanglaDigits(cnt)} বার`,
           locationOrDetail: rec.date || '—',
-          remarks: foundP?.remarks || foundP?.rmk || rec.remarks || '',
+          remarks: foundP?.trgRemarks?.spdMarch || rec.remarks || '',
         });
       });
     }
@@ -4733,12 +4733,15 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
 
   const handleQuickSavePersonTrgRemarks = async (
     person: Personnel | undefined,
-    nextRemarks: string
+    nextRemarks: string,
+    moduleKey: 'ipft' | 'ret' | 'spdMarch'
   ) => {
     if (isGuest || !person) return;
     await updatePersonnel(person.id, {
-      remarks: nextRemarks,
-      rmk: nextRemarks,
+      trgRemarks: {
+        ...(person.trgRemarks || {}),
+        [moduleKey]: nextRemarks.trim() || undefined,
+      },
     });
     showNotification(`${person.name}-এর মন্তব্য সংরক্ষণ করা হয়েছে।`);
   };
@@ -5047,6 +5050,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
               }`}>
                 <th className="py-2.5 px-3 w-10 text-center">#</th>
                 <th className="py-2.5 px-3">সেনা নং</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                 <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                 <th className="py-2.5 px-3">ব্যাটারী</th>
                 <th className="py-2.5 px-3">অবস্থা</th>
@@ -5075,6 +5079,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       isLight ? 'text-emerald-700' : 'text-emerald-400'
                     }`}>
                       {person.snkNo}
+                    </td>
+                    <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                      isLight ? 'text-slate-700' : 'text-slate-300'
+                    }`}>
+                      {person.batch || '—'}
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="flex items-center gap-2">
@@ -5113,8 +5122,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     </td>
                     <td className="py-2.5 px-3">
                       <InlineRemarksCell
-                        value={person.remarks || person.rmk || ''}
-                        onSave={(val) => handleQuickSavePersonTrgRemarks(person, val)}
+                        value={person.trgRemarks?.ipft || ''}
+                        onSave={(val) => handleQuickSavePersonTrgRemarks(person, val, 'ipft')}
                         isLight={isLight}
                         readOnly={isGuest}
                         placeholder="+ মন্তব্য"
@@ -5198,6 +5207,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                 }`}>
                   <th className="py-2.5 px-3 w-10 text-center">#</th>
                   <th className="py-2.5 px-3">সেনা নং</th>
+                  <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                   <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                   <th className="py-2.5 px-3">ব্যাটারী</th>
                   <th className="py-2.5 px-3">অবস্থা ({selectedSpdMarchYear})</th>
@@ -5228,6 +5238,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                         isLight ? 'text-sky-700' : 'text-sky-400'
                       }`}>
                         {person.snkNo}
+                      </td>
+                      <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                        isLight ? 'text-slate-700' : 'text-slate-300'
+                      }`}>
+                        {person.batch || '—'}
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="flex items-center gap-2">
@@ -5266,8 +5281,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       </td>
                       <td className="py-2.5 px-3">
                         <InlineRemarksCell
-                          value={person.remarks || person.rmk || ''}
-                          onSave={(val) => handleQuickSavePersonTrgRemarks(person, val)}
+                          value={person.trgRemarks?.spdMarch || ''}
+                          onSave={(val) => handleQuickSavePersonTrgRemarks(person, val, 'spdMarch')}
                           isLight={isLight}
                           readOnly={isGuest}
                           placeholder="+ মন্তব্য"
@@ -5350,6 +5365,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
             }`}>
               <th className="py-2.5 px-3 w-10 text-center">#</th>
               <th className="py-2.5 px-3">সেনা নং</th>
+              <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
               <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
               <th className="py-2.5 px-3">ব্যাটারী</th>
               {selectedModule === 'IPFT' && !activeBoardObj && (
@@ -5421,6 +5437,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     </td>
                     <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                       {item.snkNo}
+                    </td>
+                    <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                      {findPerson(item.snkNo, item.personnelId)?.batch || '—'}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap">
                       <div className="flex items-center gap-2">
@@ -5641,6 +5660,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     isLight ? 'text-emerald-700' : 'text-emerald-400'
                   }`}>
                     {item.snkNo}
+                  </td>
+                  <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                    isLight ? 'text-slate-700' : 'text-slate-300'
+                  }`}>
+                    {findPerson(item.snkNo, item.personnelId)?.batch || '—'}
                   </td>
                   <td className="py-2.5 px-3">
                     <div className="flex items-center gap-2">
@@ -7309,6 +7333,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               }`}>
                                 <th className="py-2.5 px-3 w-12 text-center">ক্র/নং</th>
                                 <th className="py-2.5 px-3">সেনা নং</th>
+                                <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                                 <th className="py-2.5 px-3">পদবী ও ট্রেড</th>
                                 <th className="py-2.5 px-3">নাম</th>
                                 <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
@@ -7332,8 +7357,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       !isGuest &&
                                       (selectedIpftMatrixCell.column === 'catC' ||
                                         selectedIpftMatrixCell.column === 'over45')
-                                        ? 9
-                                        : 8
+                                        ? 10
+                                        : 9
                                     }
                                     className={`py-10 text-center text-xs ${
                                       isLight ? 'text-slate-500' : 'text-slate-400'
@@ -7358,6 +7383,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     </td>
                                     <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">
                                       {item.snkNo}
+                                    </td>
+                                    <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                                      {item.person?.batch || '—'}
                                     </td>
                                     <td className="py-2 px-3 whitespace-nowrap">
                                       <RankBadge rank={item.rk} trade={item.trade} size="sm" />
@@ -7410,10 +7438,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       <InlineRemarksCell
                                         value={
                                           item.person
-                                            ? item.person.remarks || item.person.rmk || item.remarks || ''
+                                            ? item.person.trgRemarks?.ipft || item.remarks || ''
                                             : item.remarks || ''
                                         }
-                                        onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val)}
+                                        onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val, 'ipft')}
                                         isLight={isLight}
                                         readOnly={isGuest || !item.person}
                                         placeholder="+ মন্তব্য"
@@ -9197,6 +9225,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                   }`}>
                                     <th className="py-2.5 px-3 w-12 text-center">ক্র/নং</th>
                                     <th className="py-2.5 px-3">সেনা নং</th>
+                                    <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                                     <th className="py-2.5 px-3">পদবী ও ট্রেড</th>
                                     <th className="py-2.5 px-3">নাম</th>
                                     <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
@@ -9222,8 +9251,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                           (selectedSpdMarchMatrixCell.column === 'catC' ||
                                             selectedSpdMarchMatrixCell.column === 'exempted' ||
                                             selectedSpdMarchMatrixCell.column === 'over45')
-                                            ? 9
-                                            : 8
+                                            ? 10
+                                            : 9
                                         }
                                         className={`py-10 text-center text-xs ${
                                           isLight ? 'text-slate-500' : 'text-slate-400'
@@ -9253,6 +9282,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         </td>
                                         <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">
                                           {item.snkNo}
+                                        </td>
+                                        <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                                          {item.person?.batch || '—'}
                                         </td>
                                         <td className="py-2 px-3 whitespace-nowrap">
                                           <RankBadge rank={item.rk} trade={item.trade} size="sm" />
@@ -9303,10 +9335,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                           <InlineRemarksCell
                                             value={
                                               item.person
-                                                ? item.person.remarks || item.person.rmk || item.remarks || ''
+                                                ? item.person.trgRemarks?.spdMarch || item.remarks || ''
                                                 : item.remarks || ''
                                             }
-                                            onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val)}
+                                            onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val, 'spdMarch')}
                                             isLight={isLight}
                                             readOnly={isGuest || !item.person}
                                             placeholder="+ মন্তব্য"
@@ -10042,6 +10074,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                             }`}>
                                               <th className="py-2 px-3 w-10 text-center">#</th>
                                               <th className="py-2 px-3">সেনা নং</th>
+                                              <th className="py-2 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                                               <th className="py-2 px-3">পদবি, ট্রেড ও নাম</th>
                                               <th className="py-2 px-3">ব্যাটারী</th>
                                               <th className="py-2 px-3 text-center">{selectedSpdMarchYear}-এ সম্পন্ন</th>
@@ -10082,6 +10115,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                                     isLight ? 'text-sky-700' : 'text-sky-400'
                                                   }`}>
                                                     {item.snkNo}
+                                                  </td>
+                                                  <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                                                    isLight ? 'text-slate-700' : 'text-slate-300'
+                                                  }`}>
+                                                    {findPerson(item.snkNo, item.personnelId)?.batch || '—'}
                                                   </td>
                                                   <td className="py-2 px-3">
                                                     <div className="flex items-center gap-2">
@@ -11381,6 +11419,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               }`}>
                                 <th className="py-2.5 px-3 w-12 text-center">ক্র/নং</th>
                                 <th className="py-2.5 px-3">সেনা নং</th>
+                                <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                                 <th className="py-2.5 px-3">পদবী ও ট্রেড</th>
                                 <th className="py-2.5 px-3">নাম</th>
                                 <th className="py-2.5 px-3 text-center">ব্যাটারী</th>
@@ -11396,7 +11435,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               {retCategoryNominalData.items.length === 0 ? (
                                 <tr>
                                   <td
-                                    colSpan={9}
+                                    colSpan={10}
                                     className={`py-10 text-center text-xs space-y-1 ${
                                       isLight ? 'text-slate-500' : 'text-slate-400'
                                     }`}
@@ -11430,6 +11469,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       isLight ? 'text-amber-700' : 'text-amber-400'
                                     }`}>
                                       {item.snkNo}
+                                    </td>
+                                    <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                                      isLight ? 'text-slate-700' : 'text-slate-300'
+                                    }`}>
+                                      {item.person?.batch || '—'}
                                     </td>
                                     <td className="py-2 px-3 whitespace-nowrap">
                                       <RankBadge rank={item.rk} trade={item.trade} size="sm" />
@@ -11483,10 +11527,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       <InlineRemarksCell
                                         value={
                                           item.person
-                                            ? item.person.remarks || item.person.rmk || item.remarks || ''
+                                            ? item.person.trgRemarks?.ret || item.remarks || ''
                                             : item.remarks || ''
                                         }
-                                        onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val)}
+                                        onSave={(val) => handleQuickSavePersonTrgRemarks(item.person, val, 'ret')}
                                         isLight={isLight}
                                         readOnly={isGuest || !item.person}
                                         placeholder="+ মন্তব্য"
@@ -11675,6 +11719,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                             }`}>
                               <th className="py-2.5 px-3 w-10 text-center">#</th>
                               <th className="py-2.5 px-3">সেনা নং</th>
+                              <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                               <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                               <th className="py-2.5 px-3">ব্যাটারী</th>
                               <th className="py-2.5 px-3">অবস্থা ({selectedRetYear})</th>
@@ -11710,6 +11755,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                   }`}>
                                     {person.snkNo}
                                   </td>
+                                  <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                                    isLight ? 'text-slate-700' : 'text-slate-300'
+                                  }`}>
+                                    {person.batch || '—'}
+                                  </td>
                                   <td className="py-2.5 px-3">
                                     <div className="flex items-center gap-2">
                                       <RankBadge rank={person.rk} trade={person.trade} size="sm" />
@@ -11738,8 +11788,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                   </td>
                                   <td className="py-2.5 px-3">
                                     <InlineRemarksCell
-                                      value={person.remarks || person.rmk || ''}
-                                      onSave={(val) => handleQuickSavePersonTrgRemarks(person, val)}
+                                      value={person.trgRemarks?.ret || ''}
+                                      onSave={(val) => handleQuickSavePersonTrgRemarks(person, val, 'ret')}
                                       isLight={isLight}
                                       readOnly={isGuest}
                                       placeholder="+ মন্তব্য"
@@ -12146,6 +12196,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     }`}>
                                       <th className="py-2 px-3 w-10 text-center">#</th>
                                       <th className="py-2 px-3">সেনা নং</th>
+                                      <th className="py-2 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                                       <th className="py-2 px-3">পদবি, ট্রেড ও নাম</th>
                                       <th className="py-2 px-3">ব্যাটারী</th>
                                       <th className="py-2 px-3">ফলাফল (Pass / Fail)</th>
@@ -12187,6 +12238,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                             isLight ? 'text-amber-700' : 'text-amber-400'
                                           }`}>
                                             {item.snkNo}
+                                          </td>
+                                          <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                                            isLight ? 'text-slate-700' : 'text-slate-300'
+                                          }`}>
+                                            {findPerson(item.snkNo, item.personnelId)?.batch || '—'}
                                           </td>
                                           <td className="py-2 px-3">
                                             <div className="flex items-center gap-2">

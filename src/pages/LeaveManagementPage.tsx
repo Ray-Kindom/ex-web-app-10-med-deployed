@@ -336,7 +336,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
             durationDays: p.durationDays || calcDaysInclusive(start, end, lType === 'P/Lve' ? 15 : 5),
             addressOrDestination: p.leaveAddress || p.outOfUnitLocation || p.location,
             authority: p.outOfUnitAuthority || p.authority,
-            remarks: p.outOfUnitRemarks || p.remarks,
+            remarks: p.leaveRemarks || '',
             status: 'Active',
             year: getRecordYear(start),
             recordedAt: new Date().toISOString(),
@@ -1438,6 +1438,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                 >
                   <tr>
                     <th className="py-2.5 px-3">সৈনিক নং</th>
+                    <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                     <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                     <th className="py-2.5 px-2">ব্যাটারী</th>
                     <th className="py-2.5 px-3">ধরন</th>
@@ -1466,6 +1467,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                           }
                         >
                           <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">{rec.snkNo}</td>
+                          <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{person?.batch || '—'}</td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <div className="flex items-center gap-2">
                               <RankBadge rank={rec.rk} trade={person?.trade} size="sm" />
@@ -1583,6 +1585,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                     return (
                       <tr key={`${rec.id}-${idx}`} className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}>
                         <td className="py-2.5 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">{rec.snkNo}</td>
+                        <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{person?.batch || '—'}</td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <RankBadge rank={rec.rk} trade={person?.trade} size="sm" />
@@ -1726,6 +1729,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                   >
                     <tr>
                       <th className="py-2.5 px-3">সৈনিক নং</th>
+                      <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                       <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                       <th className="py-2.5 px-3">ব্যাটারী</th>
                       <th className="py-2.5 px-3">বর্তমান অবস্থা</th>
@@ -1737,6 +1741,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                     {matrixData.remainingList.map((p) => (
                       <tr key={p.id} className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}>
                         <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">{p.snkNo}</td>
+                        <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{p.batch || '—'}</td>
                         <td className="py-2 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <RankBadge rank={p.rk} trade={p.trade} size="sm" />
@@ -1753,14 +1758,12 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                         <td className="py-2 px-3 text-slate-500">{p.status}</td>
                         <td className="py-2 px-3">
                           <InlineRemarksCell
-                            value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                            value={p.leaveRemarks || ''}
                             isLight={isLight}
                             readOnly={isGuest}
                             onSave={(val) => {
                               updatePersonnel(p.id, {
-                                remarks: val || undefined,
-                                rmk: val || undefined,
-                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                                leaveRemarks: val || undefined,
                               });
                               showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                             }}
@@ -1791,6 +1794,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                   >
                     <tr>
                       <th className="py-2.5 px-3">সৈনিক নং</th>
+                      <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                       <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                       <th className="py-2.5 px-3">ব্যাটারী</th>
                       <th className="py-2.5 px-3 text-center">কতবার কাটিয়েছে</th>
@@ -1804,6 +1808,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                     {matrixData.availedList.map(({ person: p, count, totalDays, lastDate }) => (
                       <tr key={p.id} className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}>
                         <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">{p.snkNo}</td>
+                        <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{p.batch || '—'}</td>
                         <td className="py-2 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <RankBadge rank={p.rk} trade={p.trade} size="sm" />
@@ -1822,14 +1827,12 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                         <td className="py-2 px-3 font-mono">{lastDate || '-'}</td>
                         <td className="py-2 px-3">
                           <InlineRemarksCell
-                            value={p.outOfUnitRemarks || p.remarks || p.rmk || ''}
+                            value={p.leaveRemarks || ''}
                             isLight={isLight}
                             readOnly={isGuest}
                             onSave={(val) => {
                               updatePersonnel(p.id, {
-                                remarks: val || undefined,
-                                rmk: val || undefined,
-                                ...(p.outOfUnitCategory ? { outOfUnitRemarks: val || undefined } : {}),
+                                leaveRemarks: val || undefined,
                               });
                               showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                             }}
@@ -1892,6 +1895,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                   >
                     <tr>
                       <th className="py-2.5 px-3">সৈনিক নং</th>
+                      <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                       <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                       <th className="py-2.5 px-2">ব্যাটারী</th>
                       <th className="py-2.5 px-3">ধরন</th>
@@ -1921,6 +1925,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                             }
                           >
                             <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">{rec.snkNo}</td>
+                            <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{person?.batch || '—'}</td>
                             <td className="py-2 px-3 whitespace-nowrap">
                               <div className="flex items-center gap-2">
                                 <RankBadge rank={rec.rk} trade={person?.trade} size="sm" />
@@ -2069,6 +2074,7 @@ export const LeaveManagementPage: React.FC<LeaveManagementPageProps> = ({ onView
                       return (
                         <tr key={`${rec.id}-${idx}`} className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}>
                           <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">{rec.snkNo}</td>
+                          <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{person?.batch || '—'}</td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <div className="flex items-center gap-2">
                               <RankBadge rank={rec.rk} trade={person?.trade} size="sm" />

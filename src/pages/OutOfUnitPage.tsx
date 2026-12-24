@@ -172,13 +172,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
         person.comdAuthority ||
         ''
     );
-    setInlineRemarks(
-      person.outOfUnitRemarks ||
-        person.remarks ||
-        person.rmk ||
-        person.diagnosis ||
-        ''
-    );
+    setInlineRemarks(person.outOfUnitRemarks || '');
   };
 
   const cancelInlineEdit = () => {
@@ -310,8 +304,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
           (p.outOfUnitLocation && p.outOfUnitLocation.toLowerCase().includes(q)) ||
           (p.statusDetails && p.statusDetails.toLowerCase().includes(q)) ||
           (p.outOfUnitAuthority && p.outOfUnitAuthority.toLowerCase().includes(q)) ||
-          (p.outOfUnitRemarks && p.outOfUnitRemarks.toLowerCase().includes(q)) ||
-          (p.remarks && p.remarks.toLowerCase().includes(q))
+          (p.outOfUnitRemarks && p.outOfUnitRemarks.toLowerCase().includes(q))
         );
       }
 
@@ -463,7 +456,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
         dates: dur.dateRangeTextEn,
         duration: dur.singleTextEn,
         authority: person.outOfUnitAuthority || person.comdAuthority || '-',
-        remarks: person.outOfUnitRemarks || person.remarks || person.rmk || person.diagnosis || '-',
+        remarks: person.outOfUnitRemarks || '-',
       };
     });
 
@@ -1109,6 +1102,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                   >
                     <th className="py-2.5 px-3 w-10 text-center">#</th>
                     <th className="py-2.5 px-3">সেনা নং</th>
+                    <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                     <th className="py-2.5 px-3">পদবি, ট্রেড ও নাম</th>
                     <th className="py-2.5 px-3">ব্যাটারী</th>
                     <th className="py-2.5 px-3">ক্যাটাগরি</th>
@@ -1165,6 +1159,9 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                           <td className="py-2 px-3 text-center font-mono text-[11px]">{idx + 1}</td>
                           <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                             {person.snkNo}
+                          </td>
+                          <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {person.batch || '—'}
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <div className="flex items-center gap-2">
@@ -1318,6 +1315,9 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                         <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                           {person.snkNo}
                         </td>
+                        <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                          {person.batch || '—'}
+                        </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <RankBadge rank={person.rk} trade={person.trade} size="sm" />
@@ -1403,14 +1403,12 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                         </td>
                         <td className="py-2 px-3">
                           <InlineRemarksCell
-                            value={person.outOfUnitRemarks || person.remarks || person.rmk || person.diagnosis || ''}
+                            value={person.outOfUnitRemarks || ''}
                             isLight={isLight}
                             readOnly={isGuest}
                             onSave={(val) => {
                               updatePersonnel(person.id, {
                                 outOfUnitRemarks: val || undefined,
-                                remarks: val || undefined,
-                                rmk: val || undefined,
                               });
                               showNotification('মন্তব্য সফলভাবে সংরক্ষণ করা হয়েছে।');
                             }}

@@ -2848,8 +2848,11 @@
             "15",
             "offr-9"
           ],
-          "updatedAt": "2026-11-21T12:15:48.294Z",
-          "description": ""
+          "updatedAt": "2026-12-24T18:22:54.339Z",
+          "description": "",
+          "memberRemarks": {
+            "285": "Team Capt"
+          }
         },
         {
           "id": "team_1795261320403",
@@ -2948,6 +2951,15 @@
           ],
           "updatedAt": "2026-12-06T07:59:28.748Z",
           "description": ""
+        },
+        {
+          "id": "team_1797181835104",
+          "name": "Football",
+          "year": 2026,
+          "createdAt": "2026-12-13T17:10:35.104Z",
+          "createdBy": "Admin Regimental IT Administrator",
+          "memberIds": [],
+          "description": ""
         }
       ],
       "teamHistory": [],
@@ -2971,6 +2983,63 @@
           ],
           "updatedAt": "2026-11-21T12:18:08.455Z",
           "description": ""
+        },
+        {
+          "id": "team_1797181851886",
+          "name": "Football",
+          "year": 2027,
+          "createdAt": "2026-12-13T17:10:51.886Z",
+          "createdBy": "Admin Regimental IT Administrator",
+          "memberIds": [
+            "offr-5",
+            "9",
+            "151",
+            "293",
+            "157",
+            "305",
+            "49",
+            "63",
+            "208",
+            "209",
+            "502",
+            "213",
+            "223",
+            "92",
+            "233",
+            "376",
+            "246",
+            "382",
+            "386",
+            "486",
+            "488",
+            "120",
+            "490",
+            "391",
+            "127",
+            "401",
+            "139",
+            "407",
+            "278",
+            "510",
+            "94"
+          ],
+          "updatedAt": "2026-12-24T18:14:14.561Z",
+          "description": "",
+          "memberRemarks": {
+            "9": "টিম জেসিও",
+            "94": "নবীন",
+            "127": "নবীন",
+            "139": "নবীন",
+            "151": "টিম এনসিও",
+            "278": "নবীন",
+            "293": "সহকারী টিম এনসিও",
+            "391": "নবীন",
+            "401": "নবীন",
+            "407": "নবীন",
+            "490": "নবীন",
+            "510": "নবীন",
+            "offr-5": "টিম ক্যাপ্টেন"
+          }
         }
       ],
       "teamHistory": [],
@@ -5314,6 +5383,22 @@
         "personnelId": "559",
         "sessionType": "Morning"
       }
+    ],
+    "2026-12-24_Morning": [
+      {
+        "id": "559_Team_1798131127695_0",
+        "date": "2026-12-24",
+        "name": "Md. Liakot Ali",
+        "rank": "WO",
+        "snkNo": "BJO-Noya-2",
+        "battery": "R Bty",
+        "category": "Team",
+        "dutyName": "Aslt Course",
+        "assignedAt": "2026-12-24T16:52:07.695Z",
+        "assignedBy": "Admin Regimental IT Administrator",
+        "personnelId": "559",
+        "sessionType": "Morning"
+      }
     ]
   },
   "dutySessionStatuses": {
@@ -5366,7 +5451,12 @@
       "status": "Draft",
       "savedAt": "2026-11-21T14:44:30.586Z",
       "savedBy": "Admin Regimental IT Administrator"
+    },
+    "2026-12-24_Morning": {
+      "status": "Draft",
+      "savedAt": "2026-12-24T16:52:07.696Z",
+      "savedBy": "Admin Regimental IT Administrator"
     }
   },
-  "updatedAt": "2026-12-11T07:22:00.909Z"
+  "updatedAt": "2026-12-24T18:23:10.539Z"
 }

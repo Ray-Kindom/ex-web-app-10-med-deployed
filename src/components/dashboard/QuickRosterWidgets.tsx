@@ -1098,6 +1098,7 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                     <tr className={`border-b text-[11px] uppercase tracking-wider font-mono ${isLight ? 'border-slate-200 bg-slate-100/90 text-slate-700' : 'border-slate-800 bg-slate-900/80 text-slate-400'}`}>
                       <th className="py-2.5 px-3 w-10 text-center">#</th>
                       <th className="py-2.5 px-3">সেনা নং / BA No</th>
+                      <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                       <th className="py-2.5 px-3">র‍্যাংক, ট্রেড ও নাম</th>
                       <th className="py-2.5 px-3">অ্যাসাইনকৃত অ্যাপয়েন্টমেন্ট (Appointment)</th>
                       <th className="py-2.5 px-3">ব্যাটারী</th>
@@ -1122,6 +1123,11 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                           {/* Army / BA No */}
                           <td className={`py-2.5 px-3 font-mono font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
                             {item.snkNo}
+                          </td>
+
+                          {/* Batch No */}
+                          <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {person?.batch || '—'}
                           </td>
 
                           {/* Rank & Name */}
@@ -1223,6 +1229,7 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                     <tr className={`border-b text-[11px] uppercase tracking-wider font-mono ${isLight ? 'border-slate-200 bg-slate-100/90 text-slate-700' : 'border-slate-800 bg-slate-900/80 text-slate-400'}`}>
                       <th className="py-2.5 px-3 w-10 text-center">#</th>
                       <th className="py-2.5 px-3">সেনা নং</th>
+                      <th className="py-2.5 px-2 text-center whitespace-nowrap">ব্যাচ নং</th>
                       <th className="py-2.5 px-3">র‍্যাংক, ট্রেড ও নাম</th>
                       <th className="py-2.5 px-3">আরপি পোস্ট ও দায়িত্ব (RP Duty Post)</th>
                       <th className="py-2.5 px-3">ব্যাটারী</th>
@@ -1248,6 +1255,11 @@ export const QuickRosterWidgets: React.FC<QuickRosterWidgetsProps> = ({
                           {/* Snk No */}
                           <td className={`py-2.5 px-3 font-mono font-bold ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
                             {item.snkNo}
+                          </td>
+
+                          {/* Batch No */}
+                          <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {person?.batch || '—'}
                           </td>
 
                           {/* Rank & Name */}
