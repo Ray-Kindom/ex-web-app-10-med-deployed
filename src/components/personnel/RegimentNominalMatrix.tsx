@@ -21,6 +21,7 @@ export type MatrixSubUnitScope =
 export type MatrixCatScope = 'ALL' | 'OFFR' | 'JCO' | 'RCO' | 'OR';
 
 export type MatrixColKey =
+  | 'ERE'
   | 'POSTED'
   | 'ATTS'
   | 'MSN'
@@ -62,6 +63,7 @@ export const matchesMatrixColumn = (p: Personnel, col: MatrixColKey): boolean =>
   if (!isMilitaryNominalMember(p)) return false;
 
   const isEre = p.outOfUnitCategory === 'ERE' || p.status === 'ERE';
+  if (col === 'ERE') return isEre;
   if (isEre) return false;
 
   if (col === 'POSTED') return true;
@@ -129,6 +131,7 @@ export const matchesMatrixSelection = (p: Personnel, sel: ActiveMatrixSelection)
 
 interface MatrixRowMetrics {
   auth: number;
+  ERE: number;
   POSTED: number;
   ATTS: number;
   MSN: number;
@@ -148,8 +151,9 @@ const MATRIX_COLS: {
   key: MatrixColKey;
   label: string;
   subLabel?: string;
-  accent?: 'slate' | 'amber' | 'sky' | 'rose' | 'emerald';
+  accent?: 'slate' | 'amber' | 'sky' | 'rose' | 'emerald' | 'violet';
 }[] = [
+  { key: 'ERE', label: 'ERE', accent: 'violet' },
   { key: 'POSTED', label: 'POSTED' },
   { key: 'ATTS', label: 'ATTS', accent: 'amber' },
   { key: 'MSN', label: 'MSN', accent: 'sky' },
@@ -166,6 +170,7 @@ const MATRIX_COLS: {
 ];
 
 const COL_LABEL_MAP: Record<MatrixColKey, string> = {
+  ERE: 'ERE',
   POSTED: 'POSTED',
   ATTS: 'ATTS',
   MSN: 'MSN',
@@ -204,6 +209,7 @@ const SUBUNIT_FULL_LABEL: Record<MatrixSubUnitScope, string> = {
 const computeMetrics = (list: Personnel[], auth: number): MatrixRowMetrics => {
   const m: MatrixRowMetrics = {
     auth,
+    ERE: 0,
     POSTED: 0,
     ATTS: 0,
     MSN: 0,
@@ -219,6 +225,11 @@ const computeMetrics = (list: Personnel[], auth: number): MatrixRowMetrics => {
     PRESENT_IN_UNIT: 0,
   };
   list.forEach((p) => {
+    // ERE is tracked independently between AUTH and POSTED — never added to or subtracted from POSTED or other columns
+    if (matchesMatrixColumn(p, 'ERE')) {
+      m.ERE++;
+      return;
+    }
     if (!matchesMatrixColumn(p, 'POSTED')) return;
     m.POSTED++;
     if (matchesMatrixColumn(p, 'ATTS')) {
@@ -413,6 +424,10 @@ export const RegimentNominalMatrix: React.FC<RegimentNominalMatrixProps> = ({
         ? isLight
           ? 'text-sky-700'
           : 'text-sky-300'
+        : col === 'ERE'
+        ? isLight
+          ? 'text-violet-700'
+          : 'text-violet-300'
         : isLight
         ? 'text-slate-900'
         : 'text-slate-100';
@@ -420,7 +435,7 @@ export const RegimentNominalMatrix: React.FC<RegimentNominalMatrixProps> = ({
     const showBlankForDetailZero =
       !isSummaryRow &&
       value === 0 &&
-      ['ATTS', 'MSN', 'P_LVE', 'C_LVE', 'CMH', 'OSL', 'COURSE', 'COMD'].includes(col);
+      ['ERE', 'ATTS', 'MSN', 'P_LVE', 'C_LVE', 'CMH', 'OSL', 'COURSE', 'COMD'].includes(col);
 
     return (
       <td
@@ -646,6 +661,10 @@ export const RegimentNominalMatrix: React.FC<RegimentNominalMatrixProps> = ({
                       ? isLight
                         ? 'bg-sky-50 text-sky-900'
                         : 'bg-sky-950/30 text-sky-300'
+                      : c.accent === 'violet'
+                      ? isLight
+                        ? 'bg-violet-50 text-violet-900'
+                        : 'bg-violet-950/40 text-violet-300'
                       : ''
                   }`}
                 >
@@ -750,6 +769,8 @@ export const RegimentNominalMatrix: React.FC<RegimentNominalMatrixProps> = ({
                           ? 'text-emerald-400 hover:bg-slate-800'
                           : c.key === 'TOTAL_OUT'
                           ? 'text-rose-400 hover:bg-slate-800'
+                          : c.key === 'ERE'
+                          ? 'text-violet-300 hover:bg-slate-800'
                           : 'text-white hover:bg-slate-800'
                       }`}
                     >

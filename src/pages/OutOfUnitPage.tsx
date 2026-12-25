@@ -15,6 +15,11 @@ import { InlineRemarksCell } from '../components/common/InlineRemarksCell';
 import { exportOutOfUnitToPdf } from '../utils/nominalExport';
 import { computeOutOfUnitDuration } from '../utils/dateUtils';
 import {
+  RegimentNominalMatrix,
+  ActiveMatrixSelection,
+  matchesMatrixSelection,
+} from '../components/personnel/RegimentNominalMatrix';
+import {
   ArrowRightLeft,
   Plus,
   Search,
@@ -105,10 +110,12 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
     updatePersonnel,
     showNotification,
     ranksList,
+    authEstablishmentList,
     isGuest,
     theme,
   } = useApp();
   const isLight = theme === 'light';
+  const rosterPanelRef = useRef<HTMLDivElement>(null);
 
   const isBsm = ['P BSM', 'Q BSM', 'R BSM', 'HQ BSM', 'EME JCO', 'BSM'].includes(currentUser.role);
   const rawAssignedBty = currentUser.assignedBattery;
@@ -121,7 +128,17 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
     isBsm && assignedBty ? assignedBty : 'All'
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [matrixSelection, setMatrixSelection] = useState<ActiveMatrixSelection | null>(null);
   const [isAddingSoldier, setIsAddingSoldier] = useState(false);
+
+  const handleSelectMatrixCell = (selection: ActiveMatrixSelection | null) => {
+    setMatrixSelection(selection);
+    if (selection) {
+      setTimeout(() => {
+        rosterPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
 
   // Inline editing state: row edits directly in the table with no popup window
   const [inlineEditingPersonId, setInlineEditingPersonId] = useState<string | null>(null);
@@ -279,19 +296,25 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
     return Object.values(categoryCounts).reduce((a: number, b: number) => a + b, 0);
   }, [categoryCounts]);
 
-  // Filtered soldiers currently Out Of Unit
+  // Filtered soldiers currently Out Of Unit (or matching selected matrix box)
   const outOfUnitSoldiers = useMemo(() => {
     const raw = (personnelList || []).filter((p) => {
       if (!p) return false;
-      const cat = classifyOutOfUnitCategory(p);
-      if (!cat) return false;
 
-      if (currentCategory !== 'ALL' && cat !== currentCategory) {
-        return false;
-      }
+      if (matrixSelection) {
+        if (!matchesMatrixSelection(p, matrixSelection)) return false;
+        if (isBsm && assignedBty && !matchesBatteryFilter(p.battery, assignedBty)) return false;
+      } else {
+        const cat = classifyOutOfUnitCategory(p);
+        if (!cat) return false;
 
-      if (selectedBattery !== 'All' && !matchesBatteryFilter(p.battery, selectedBattery)) {
-        return false;
+        if (currentCategory !== 'ALL' && cat !== currentCategory) {
+          return false;
+        }
+
+        if (selectedBattery !== 'All' && !matchesBatteryFilter(p.battery, selectedBattery)) {
+          return false;
+        }
       }
 
       if (searchQuery.trim()) {
@@ -312,7 +335,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
     });
 
     return sortBySeniority(raw, ranksList);
-  }, [personnelList, currentCategory, selectedBattery, searchQuery, ranksList]);
+  }, [personnelList, currentCategory, selectedBattery, searchQuery, ranksList, matrixSelection, isBsm, assignedBty]);
 
   // Base pool of soldiers for selection
   const baseSoldiers = useMemo(() => {
@@ -432,7 +455,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
     }
 
     const items = outOfUnitSoldiers.map((person) => {
-      const cat = classifyOutOfUnitCategory(person) || 'Comd';
+      const cat = classifyOutOfUnitCategory(person) || (person.status || 'In Unit');
       const locationText =
         person.outOfUnitLocation ||
         person.courseName ||
@@ -461,20 +484,23 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
     });
 
     exportOutOfUnitToPdf(items, {
-      categoryLabel:
-        currentCategory === 'ALL'
-          ? 'All Out of Unit'
-          : activeCategoryMeta?.label || currentCategory,
-      categoryId: currentCategory,
-      batteryFilter: selectedBattery,
+      categoryLabel: matrixSelection
+        ? matrixSelection.label
+        : currentCategory === 'ALL'
+        ? 'All Out of Unit'
+        : activeCategoryMeta?.label || currentCategory,
+      categoryId: matrixSelection ? matrixSelection.col : currentCategory,
+      batteryFilter: matrixSelection ? matrixSelection.subUnit : selectedBattery,
       searchQuery,
     });
     showNotification(`বর্তমান তালিকা (${items.length} জন) PDF হিসেবে ডাউনলোড হয়েছে।`);
   };
 
-  const getCategoryBadgeClass = (cat: OutOfUnitCategory) => {
+  const getCategoryBadgeClass = (cat: string) => {
     switch (cat) {
       case 'CMH':
+      case 'AWOL':
+      case 'AWOL/OSL':
         return isLight
           ? 'text-red-800 bg-red-50 border-red-200'
           : 'text-red-300 bg-red-500/15 border-red-500/30';
@@ -486,6 +512,11 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
         return isLight
           ? 'text-amber-800 bg-amber-50 border-amber-300'
           : 'text-amber-300 bg-amber-500/15 border-amber-500/30';
+      case 'In Unit':
+      case 'Present':
+        return isLight
+          ? 'text-sky-800 bg-sky-50 border-sky-200'
+          : 'text-sky-300 bg-sky-500/15 border-sky-500/30';
       default:
         return isLight
           ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
@@ -527,17 +558,27 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
         </div>
       </div>
 
+      {/* 1b. Regiment Nominal Strength Matrix Table (Moved to top of Out of Unit) */}
+      <RegimentNominalMatrix
+        personnelList={personnelList}
+        authEstablishmentList={authEstablishmentList}
+        activeSelection={matrixSelection}
+        onSelectCell={handleSelectMatrixCell}
+        isLight={isLight}
+      />
+
       {/* 2. CATEGORY SELECTOR CARDS (Top Horizontal Grid, Emerald Theme) */}
       <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2">
         {/* ALL TAB */}
         <button
           type="button"
           onClick={() => {
+            setMatrixSelection(null);
             setCurrentCategory('ALL');
             setActiveOutOfUnitCategory(null);
           }}
           className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
-            currentCategory === 'ALL'
+            !matrixSelection && currentCategory === 'ALL'
               ? isLight
                 ? 'bg-emerald-50 border-emerald-500 text-emerald-950 shadow-sm ring-1 ring-emerald-400'
                 : 'bg-emerald-600/20 border-emerald-500 text-white shadow-sm ring-1 ring-emerald-500/40'
@@ -547,13 +588,13 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
           }`}
         >
           <span className={`text-[11px] font-mono font-bold block truncate ${
-            currentCategory === 'ALL' ? (isLight ? 'text-emerald-900' : 'text-emerald-300') : ''
+            !matrixSelection && currentCategory === 'ALL' ? (isLight ? 'text-emerald-900' : 'text-emerald-300') : ''
           }`}>
             All Categories
           </span>
           <div className="mt-1 flex items-baseline justify-between">
             <span className={`text-lg font-bold font-mono tabular-nums ${
-              currentCategory === 'ALL'
+              !matrixSelection && currentCategory === 'ALL'
                 ? isLight ? 'text-emerald-900' : 'text-emerald-300'
                 : isLight ? 'text-slate-900' : 'text-white'
             }`}>
@@ -564,7 +605,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
         </button>
 
         {OUT_OF_UNIT_CATEGORIES.map((cat) => {
-          const isSelected = currentCategory === cat.id;
+          const isSelected = !matrixSelection && currentCategory === cat.id;
           const count = categoryCounts[cat.id] || 0;
           return (
             <button
@@ -572,6 +613,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
               type="button"
               id={`cat-card-${cat.id.toLowerCase().replace('/', '-')}`}
               onClick={() => {
+                setMatrixSelection(null);
                 setCurrentCategory(cat.id);
                 setActiveOutOfUnitCategory(cat.id);
               }}
@@ -609,16 +651,48 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
 
       {/* 3. Selected Category Roster Panel */}
       <div
-        className={`border rounded-xl p-4 space-y-3 ${
+        ref={rosterPanelRef}
+        className={`scroll-mt-4 border rounded-xl p-4 space-y-3 ${
           isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-900 border-slate-800'
         }`}
       >
+          {/* Active Matrix Cell Filter Banner */}
+          {matrixSelection && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-lg border text-xs ${
+                isLight
+                  ? 'bg-rose-50 border-rose-200 text-rose-900 shadow-xs'
+                  : 'bg-rose-950/40 border-rose-500/40 text-rose-100'
+              }`}
+            >
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold">নির্বাচিত বক্স:</span>
+                <span className="font-mono font-extrabold">{matrixSelection.label}</span>
+                <span className="opacity-70">·</span>
+                <span className="font-mono font-bold">{outOfUnitSoldiers.length} জন</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMatrixSelection(null)}
+                className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-white border-rose-300 text-rose-700 hover:bg-rose-100'
+                    : 'bg-slate-900 border-rose-500/40 text-rose-300 hover:bg-slate-800'
+                }`}
+              >
+                সব দেখুন (Reset)
+              </button>
+            </div>
+          )}
+
           {/* Roster Header */}
           <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                  {currentCategory === 'ALL'
+                  {matrixSelection
+                    ? matrixSelection.label
+                    : currentCategory === 'ALL'
                     ? 'All Out-of-Unit Personnel'
                     : `${activeCategoryMeta?.label || currentCategory}`}
                 </h3>
@@ -631,7 +705,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                 >
                   {outOfUnitSoldiers.length} জন তালিকাভুক্ত
                 </span>
-                {activeCategoryMeta && (
+                {!matrixSelection && activeCategoryMeta && (
                   <span
                     className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
                       isLight
@@ -644,7 +718,9 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                 )}
               </div>
               <p className={`text-xs mt-1 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                {activeCategoryMeta?.badge || 'সব ক্যাটাগরির আউট অব ইউনিট সদস্যদের নামীয় তালিকা'}
+                {matrixSelection
+                  ? 'উপরের টেবিলের নির্বাচিত বক্স অনুযায়ী সদস্যদের নামীয় তালিকা'
+                  : activeCategoryMeta?.badge || 'সব ক্যাটাগরির আউট অব ইউনিট সদস্যদের নামীয় তালিকা'}
               </p>
             </div>
 
@@ -1014,9 +1090,12 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                 <button
                   type="button"
                   id="out-bty-filter-all"
-                  onClick={() => setSelectedBattery('All')}
+                  onClick={() => {
+                    setMatrixSelection(null);
+                    setSelectedBattery('All');
+                  }}
                   className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
-                    selectedBattery === 'All'
+                    !matrixSelection && selectedBattery === 'All'
                       ? 'bg-emerald-600 text-white font-semibold'
                       : isLight
                       ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
@@ -1031,9 +1110,12 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                   key={bty}
                   type="button"
                   id={`out-bty-filter-${bty.toLowerCase().replace(/\s+/g, '-')}`}
-                  onClick={() => setSelectedBattery(bty)}
+                  onClick={() => {
+                    setMatrixSelection(null);
+                    setSelectedBattery(bty);
+                  }}
                   className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
-                    selectedBattery === bty
+                    !matrixSelection && selectedBattery === bty
                       ? 'bg-emerald-600 text-white font-semibold'
                       : isLight
                       ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
@@ -1072,12 +1154,15 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                 <AlertCircle className="w-5 h-5" />
               </div>
               <p className={`text-xs font-medium ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                এই ফিল্টারে বর্তমানে কোনো সদস্য আউট অব ইউনিটে নেই।
+                {matrixSelection
+                  ? 'এই নির্বাচিত বক্সে বর্তমানে কোনো সদস্য নেই।'
+                  : 'এই ফিল্টারে বর্তমানে কোনো সদস্য আউট অব ইউনিটে নেই।'}
               </p>
-              {(selectedBattery !== 'All' || searchQuery.trim() || currentCategory !== 'ALL') && !isBsm && (
+              {(matrixSelection || selectedBattery !== 'All' || searchQuery.trim() || currentCategory !== 'ALL') && !isBsm && (
                 <button
                   type="button"
                   onClick={() => {
+                    setMatrixSelection(null);
                     setSelectedBattery('All');
                     setSearchQuery('');
                     setCurrentCategory('ALL');
@@ -1120,7 +1205,7 @@ export const OutOfUnitPage: React.FC<OutOfUnitPageProps> = ({ onViewDossier, onO
                   }`}
                 >
                   {outOfUnitSoldiers.map((person, idx) => {
-                    const categoryBadge = classifyOutOfUnitCategory(person) || 'Comd';
+                    const categoryBadge = classifyOutOfUnitCategory(person) || (person.status || 'In Unit');
 
                     const locationText =
                       person.outOfUnitLocation ||

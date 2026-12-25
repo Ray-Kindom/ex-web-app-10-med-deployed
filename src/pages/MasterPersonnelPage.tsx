@@ -1,12 +1,7 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { PersonnelTable } from '../components/personnel/PersonnelTable';
 import { AddPersonnelModal } from '../components/personnel/AddPersonnelModal';
-import {
-  RegimentNominalMatrix,
-  ActiveMatrixSelection,
-  matchesMatrixSelection,
-} from '../components/personnel/RegimentNominalMatrix';
 import {
   Personnel,
   Battery,
@@ -126,13 +121,11 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
     isGuest,
     showNotification,
     ranksList,
-    authEstablishmentList,
     theme,
     assignOutOfUnit,
     cancelOutOfUnit,
   } = useApp();
   const isLight = theme === 'light';
-  const nominalTableRef = useRef<HTMLDivElement>(null);
 
   const isBsm = ['P BSM', 'Q BSM', 'R BSM', 'HQ BSM', 'EME JCO', 'BSM'].includes(currentUser.role);
   const rawAssigned =
@@ -159,10 +152,9 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
     isBsm ? assignedBattery : ((normalizeBattery(currentUser.assignedBattery || 'P Bty') || 'P Bty') as Battery)
   );
 
-  // Category, status box, matrix cell & trade filter state
+  // Category, status box & trade filter state
   const [selectedCategory, setSelectedCategory] = useState<RankCategoryFilter>('ALL');
   const [selectedStatusBox, setSelectedStatusBox] = useState<NominalStatusFilter>('ALL');
-  const [matrixSelection, setMatrixSelection] = useState<ActiveMatrixSelection | null>(null);
   const [selectedCivilianTrade, setSelectedCivilianTrade] = useState<string>('ALL');
   const [isOthersExpanded, setIsOthersExpanded] = useState<boolean>(false);
 
@@ -189,7 +181,6 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
     }
     setViewMode(mode);
     setSelectedCategory('ALL');
-    setMatrixSelection(null);
     if (mode === 'CIVILIAN') {
       setSelectedStatusBox('ALL');
     }
@@ -205,19 +196,7 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
     }
     setActiveBatteryTab(bty);
     setSelectedCategory('ALL');
-    setMatrixSelection(null);
     setIsOthersExpanded(false);
-  };
-
-  const handleSelectMatrixCell = (selection: ActiveMatrixSelection | null) => {
-    setMatrixSelection(selection);
-    if (selection) {
-      setSelectedStatusBox('ALL');
-      setSelectedCategory('ALL');
-      setTimeout(() => {
-        nominalTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
-    }
   };
 
   const openAssignToStatusBox = (box: NominalStatusBox) => {
@@ -455,10 +434,6 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
     }
 
     let list = currentScopePersonnel;
-    if (viewMode === 'REGT' && matrixSelection) {
-      list = list.filter((p) => matchesMatrixSelection(p, matrixSelection));
-      return sortBySeniority(list, ranksList);
-    }
 
     if (selectedStatusBox !== 'ALL') {
       list = list.filter((p) => matchesNominalStatusBox(p, selectedStatusBox));
@@ -487,7 +462,7 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
       );
     }
     return sortBySeniority(list, ranksList);
-  }, [currentScopePersonnel, selectedCategory, selectedStatusBox, matrixSelection, selectedCivilianTrade, viewMode, ranksList]);
+  }, [currentScopePersonnel, selectedCategory, selectedStatusBox, selectedCivilianTrade, viewMode, ranksList]);
 
   return (
     <div className="space-y-6">
@@ -841,20 +816,13 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
             </div>
           )}
         </div>
-      ) : viewMode === 'REGT' ? (
-        /* REGT VIEW MODE: Full Sub-Unit x Rank Category x Strength Matrix (Click any box to view nominal below) */
-        <RegimentNominalMatrix
-          personnelList={personnelList}
-          authEstablishmentList={authEstablishmentList}
-          activeSelection={matrixSelection}
-          onSelectCell={handleSelectMatrixCell}
-          isLight={isLight}
-        />
       ) : (
-        /* BTY VIEW MODE: Military Hierarchy Summary Cards */
+        /* REGT & BTY VIEW MODE: Military Hierarchy Summary Cards */
         <div
           className={`grid gap-3 ${
-            activeBatteryTab === 'HQ Bty'
+            viewMode === 'REGT'
+              ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+              : activeBatteryTab === 'HQ Bty'
               ? 'grid-cols-2 sm:grid-cols-4'
               : 'grid-cols-3'
           }`}
@@ -1137,7 +1105,6 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
                   key={box.id}
                   type="button"
                   onClick={() => {
-                    setMatrixSelection(null);
                     setSelectedStatusBox((prev) => (prev === box.id ? 'ALL' : box.id));
                   }}
                   className={`p-3.5 rounded-xl text-left transition-all cursor-pointer border ${palette}`}
@@ -1380,65 +1347,34 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
       )}
 
       {/* Main Personnel Table Component (always preserves existing Search & Filter Toolbar) */}
-      <div ref={nominalTableRef} className="scroll-mt-4 space-y-3">
-        {viewMode === 'REGT' && matrixSelection && (
-          <div
-            className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border text-xs ${
-              isLight
-                ? 'bg-rose-50 border-rose-200 text-rose-900 shadow-xs'
-                : 'bg-rose-950/40 border-rose-500/40 text-rose-100'
-            }`}
-          >
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold">নির্বাচিত বক্স:</span>
-              <span className="font-mono font-extrabold">{matrixSelection.label}</span>
-              <span className="opacity-70">·</span>
-              <span className="font-mono font-bold">{displayedPersonnel.length} জন</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMatrixSelection(null)}
-              className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer transition-colors ${
-                isLight
-                  ? 'bg-white border-rose-300 text-rose-700 hover:bg-rose-100'
-                  : 'bg-slate-900 border-rose-500/40 text-rose-300 hover:bg-slate-800'
-              }`}
-            >
-              সব দেখুন (Show All)
-            </button>
-          </div>
-        )}
-
-        <PersonnelTable
-          personnel={displayedPersonnel}
-          fixedBattery={viewMode === 'BTY' ? activeBatteryTab : undefined}
-          onViewDossier={onViewDossier}
-          onOpenAddModal={() => setIsLocalAddOpen(true)}
-          allowStatusEdits={currentUser.role !== 'CO'}
-          title={
-            viewMode === 'REGT'
-              ? [
-                  'Regt Nominal',
-                  matrixSelection ? matrixSelection.label : '',
-                  selectedStatusBox !== 'ALL' ? selectedStatusBox : '',
-                  selectedCategory !== 'ALL' ? selectedCategory : '',
-                ]
-                  .filter(Boolean)
-                  .join(' — ')
-              : viewMode === 'CIVILIAN'
-              ? selectedCivilianTrade !== 'ALL'
-                ? `Civilian Staff (${selectedCivilianTrade})`
-                : 'Civilian Staff'
-              : [
-                  `${activeBatteryTab} Nominal`,
-                  selectedStatusBox !== 'ALL' ? selectedStatusBox : '',
-                  selectedCategory !== 'ALL' ? selectedCategory : '',
-                ]
-                  .filter(Boolean)
-                  .join(' — ')
-          }
-        />
-      </div>
+      <PersonnelTable
+        personnel={displayedPersonnel}
+        fixedBattery={viewMode === 'BTY' ? activeBatteryTab : undefined}
+        onViewDossier={onViewDossier}
+        onOpenAddModal={() => setIsLocalAddOpen(true)}
+        allowStatusEdits={currentUser.role !== 'CO'}
+        title={
+          viewMode === 'REGT'
+            ? [
+                'Regt Nominal',
+                selectedStatusBox !== 'ALL' ? selectedStatusBox : '',
+                selectedCategory !== 'ALL' ? selectedCategory : '',
+              ]
+                .filter(Boolean)
+                .join(' — ')
+            : viewMode === 'CIVILIAN'
+            ? selectedCivilianTrade !== 'ALL'
+              ? `Civilian Staff (${selectedCivilianTrade})`
+              : 'Civilian Staff'
+            : [
+                `${activeBatteryTab} Nominal`,
+                selectedStatusBox !== 'ALL' ? selectedStatusBox : '',
+                selectedCategory !== 'ALL' ? selectedCategory : '',
+              ]
+                .filter(Boolean)
+                .join(' — ')
+        }
+      />
 
       {/* Local Add New Personnel Modal (Pre-fills active Battery & active Status Box) */}
       <AddPersonnelModal
@@ -1449,9 +1385,6 @@ export const MasterPersonnelPage: React.FC<MasterPersonnelPageProps> = ({
             ? activeBatteryTab
             : isBsm
             ? assignedBattery
-            : matrixSelection &&
-              ['P Bty', 'Q Bty', 'R Bty', 'HQ Bty', 'EME'].includes(matrixSelection.subUnit)
-            ? (matrixSelection.subUnit as Battery)
             : undefined
         }
         defaultStatus={selectedStatusBox !== 'ALL' ? (selectedStatusBox as ParadeStatus) : 'In Unit'}

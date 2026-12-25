@@ -5174,24 +5174,21 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
       return (
         <div>
           {!isGuest && (
-            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 border-b ${
-              isLight ? 'bg-amber-50/70 border-slate-200' : 'bg-amber-500/5 border-slate-800'
+            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b ${
+              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'
             }`}>
               <div className={`text-xs font-medium ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                নিচের তালিকা থেকে ক্লিক করে সরাসরি তারিখ গ্রুপে যুক্ত করুন:
+                তারিখ নির্বাচন করে যুক্ত করুন
               </div>
               <div className="flex items-center gap-2">
-                <label className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                  তারিখ:
-                </label>
                 <input
                   type="date"
                   value={zeroViewTargetDate}
                   onChange={(e) => setZeroViewTargetDate(e.target.value)}
-                  className={`px-2 py-1 rounded-lg border text-xs font-mono focus:outline-none focus:border-sky-500 ${
+                  className={`px-2 py-1 rounded-lg border text-xs font-mono focus:outline-none focus:border-emerald-500 ${
                     isLight
                       ? 'bg-white border-slate-300 text-slate-900'
-                      : 'bg-slate-950 border-slate-700 text-slate-100'
+                      : 'bg-slate-900 border-slate-700 text-slate-100'
                   }`}
                 />
               </div>
@@ -5235,7 +5232,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                         {idx + 1}
                       </td>
                       <td className={`py-2.5 px-3 font-mono font-bold ${
-                        isLight ? 'text-sky-700' : 'text-sky-400'
+                        isLight ? 'text-emerald-700' : 'text-emerald-400'
                       }`}>
                         {person.snkNo}
                       </td>
@@ -5906,22 +5903,17 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
 
   return (
     <div className="space-y-4 pb-12 animate-fadeIn">
-      {/* 1. Header Bar: Minimal, Direct & Clean */}
-      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border p-4 rounded-xl shadow-sm ${
+      {/* 1. Header Bar: Minimal & Clean */}
+      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border px-4 py-3 rounded-xl shadow-sm ${
         isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
       }`}>
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 shrink-0">
             <Target className="w-5 h-5" />
           </div>
-          <div>
-            <h1 className={`text-lg font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-              Training State (প্রশিক্ষণ স্টেটাস)
-            </h1>
-            <p className={`text-xs ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-              10 Medium Regiment Artillery — RET, IPFT, Spd March, Grenade &amp; Annual Firing
-            </p>
-          </div>
+          <h1 className={`text-lg font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+            Training State (প্রশিক্ষণ স্টেটাস)
+          </h1>
         </div>
       </div>
 
@@ -6000,11 +5992,6 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       }`}>
                         {m.label}
                       </div>
-                      <div className={`text-[10px] truncate mt-0.5 ${
-                        isLight ? 'text-slate-500' : 'text-slate-400'
-                      }`}>
-                        {m.full}
-                      </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -6045,13 +6032,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     onClick={() => handleSelectSpdMarchModule(m.id)}
                     className={`w-full text-left p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 ${
                       isSpdActive
-                        ? isGren
-                          ? isLight
-                            ? 'bg-rose-50 border-rose-500 shadow-xs'
-                            : 'bg-slate-800 border-rose-500/70 shadow-xs'
-                          : isLight
-                          ? 'bg-sky-50 border-sky-500 shadow-xs'
-                          : 'bg-slate-800 border-sky-500/70 shadow-xs'
+                        ? isLight
+                          ? 'bg-emerald-50 border-emerald-500 shadow-xs'
+                          : 'bg-slate-800 border-emerald-500/70 shadow-xs'
                         : isLight
                         ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
                         : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40 hover:border-slate-700'
@@ -6060,30 +6043,19 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className={`text-xs font-semibold truncate ${
                         isSpdActive
-                          ? isGren
-                            ? isLight ? 'text-rose-900 font-bold' : 'text-rose-400 font-bold'
-                            : isLight ? 'text-sky-900 font-bold' : 'text-sky-400 font-bold'
+                          ? isLight ? 'text-emerald-900 font-bold' : 'text-emerald-400 font-bold'
                           : isLight ? 'text-slate-900' : 'text-white'
                       }`}>
                         {m.label}
-                      </div>
-                      <div className={`text-[10px] truncate mt-0.5 ${
-                        isLight ? 'text-slate-500' : 'text-slate-400'
-                      }`}>
-                        {m.full}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
                         isSpdActive
-                          ? isGren
-                            ? isLight
-                              ? 'bg-rose-100 text-rose-900 border-rose-300'
-                              : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                            : isLight
-                            ? 'bg-sky-100 text-sky-900 border-sky-300'
-                            : 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                          ? isLight
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                            : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                           : isLight
                           ? 'bg-white text-slate-700 border-slate-200'
                           : 'bg-slate-900 text-slate-300 border-slate-800'
@@ -6100,7 +6072,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       <ChevronRight
                         className={`w-3.5 h-3.5 transition-transform ${
                           isSpdActive
-                            ? `${isGren ? 'text-rose-500' : 'text-sky-500'} translate-x-0.5`
+                            ? 'text-emerald-500 translate-x-0.5'
                             : isLight ? 'text-slate-400' : 'text-slate-600'
                         }`}
                       />
@@ -6125,8 +6097,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     className={`w-full text-left p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 ${
                       isRetSelected
                         ? isLight
-                          ? 'bg-amber-50 border-amber-500 shadow-xs'
-                          : 'bg-slate-800 border-amber-500/70 shadow-xs'
+                          ? 'bg-emerald-50 border-emerald-500 shadow-xs'
+                          : 'bg-slate-800 border-emerald-500/70 shadow-xs'
                         : isLight
                         ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
                         : 'bg-slate-950/60 border-slate-800/80 hover:bg-slate-800/40 hover:border-slate-700'
@@ -6135,15 +6107,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className={`text-xs font-semibold truncate ${
                         isRetSelected
-                          ? isLight ? 'text-amber-900 font-bold' : 'text-amber-400 font-bold'
+                          ? isLight ? 'text-emerald-900 font-bold' : 'text-emerald-400 font-bold'
                           : isLight ? 'text-slate-900' : 'text-white'
                       }`}>
                         {m.label}
-                      </div>
-                      <div className={`text-[10px] truncate mt-0.5 ${
-                        isLight ? 'text-slate-500' : 'text-slate-400'
-                      }`}>
-                        {m.full}
                       </div>
                     </div>
 
@@ -6151,8 +6118,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       <span className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
                         isRetSelected
                           ? isLight
-                            ? 'bg-amber-100 text-amber-900 border-amber-300'
-                            : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                            : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                           : isLight
                           ? 'bg-white text-slate-700 border-slate-200'
                           : 'bg-slate-900 text-slate-300 border-slate-800'
@@ -6162,7 +6129,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       <ChevronRight
                         className={`w-3.5 h-3.5 transition-transform ${
                           isRetSelected
-                            ? 'text-amber-500 translate-x-0.5'
+                            ? 'text-emerald-500 translate-x-0.5'
                             : isLight ? 'text-slate-400' : 'text-slate-600'
                         }`}
                       />
@@ -6197,11 +6164,6 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                         : isLight ? 'text-slate-900' : 'text-white'
                     }`}>
                       {m.label}
-                    </div>
-                    <div className={`text-[10px] truncate mt-0.5 ${
-                      isLight ? 'text-slate-500' : 'text-slate-400'
-                    }`}>
-                      {m.full}
                     </div>
                   </div>
 
@@ -6247,14 +6209,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
               <div className="space-y-1">
                 <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   {isSpdMarchSelected
-                    ? `${selectedModule ? getModuleConfig(selectedModule).label : 'Spd March'}-এর বছর (Year) নির্বাচন করুন`
-                    : 'প্রশিক্ষণ স্টেট দেখতে বাম পাশ থেকে নির্বাচন করুন'}
+                    ? `${selectedModule ? getModuleConfig(selectedModule).label : 'Spd March'}-এর বছর নির্বাচন করুন`
+                    : 'বাম পাশ থেকে মডিউল নির্বাচন করুন'}
                 </h3>
-                <p className={`text-xs max-w-md mx-auto ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                  {isSpdMarchSelected
-                    ? `বাম পাশে ${selectedModule ? getModuleConfig(selectedModule).label : 'Spd March'}-এর নিচে যেকোনো বছরে ক্লিক করলে ওই বছরের একবার, দুইবার, তিনবার, চারবার ও এখনো করেনি স্টেট দেখতে পারবেন।`
-                    : 'বাম পাশ থেকে IPFT, RET, Gren Firing, Spd March অথবা Firing-এ ক্লিক করলে স্টেট প্রদর্শিত হবে।'}
-                </p>
               </div>
             </div>
           ) : selectedModule === 'IPFT' ? (
@@ -6267,9 +6224,6 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                   <h2 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
                     IPFT — বছর নির্বাচন করুন
                   </h2>
-                  <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                    Individual Physical Fitness Test — একটি বছরে ক্লিক করুন
-                  </p>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -6315,9 +6269,6 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     <h2 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
                       IPFT — {selectedIpftYear}
                     </h2>
-                    <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      বাই-অ্যানুয়াল নির্বাচন করুন (1st Biannual / 2nd Biannual)
-                    </p>
                   </div>
                   <button
                     type="button"
@@ -6414,21 +6365,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                       }`}>
                         {ipftViewMode === 'state'
-                          ? `${activeIpftTotalRow.atnd} জন অংশগ্রহণ`
+                          ? `${activeIpftTotalRow.atnd} জন`
                           : `${activeIpftStats.total} জন`}
                       </span>
                     </div>
-                    <p className={`text-xs mt-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      {ipftViewMode === 'state'
-                        ? `DATE: ${formatIpftDateDDMMYYYY(
-                            isEditingIpftMatrix ? draftIpftDate : activeIpftState.date
-                          )} · ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি`
-                        : `${
-                            selectedIpftBiannual === '1st Biannual'
-                              ? 'Jan – Jun (১ম বাই-অ্যানুয়াল)'
-                              : 'Jul – Dec (২য় বাই-অ্যানুয়াল)'
-                          }${activeBoardObj ? ` · বোর্ড: ${activeBoardObj.boardName}` : ' · সকল বোর্ড'}`}
-                    </p>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
@@ -6779,17 +6719,13 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       )}
                     </div>
 
-                    {!isEditingIpftMatrix && (
-                      <div className={`px-4 py-1.5 border-b text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                    {!isEditingIpftMatrix && selectedIpftMatrixCell !== null && (
+                      <div className={`px-4 py-1.5 border-b text-[11px] flex items-center justify-end ${
                         isLight
-                          ? 'bg-emerald-50/60 border-slate-200 text-emerald-900'
-                          : 'bg-emerald-500/5 border-slate-800 text-emerald-300/90'
+                          ? 'bg-slate-50 border-slate-200'
+                          : 'bg-slate-950/50 border-slate-800'
                       }`}>
-                        <span>
-                          যেকোনো সংখ্যা বক্সে ক্লিক করলে নিচে সেই ক্যাটাগরীর নমিনাল তালিকা দেখাবে।
-                        </span>
-                        {selectedIpftMatrixCell !== null && (
-                          <button
+                        <button
                             type="button"
                             onClick={() => {
                               setSelectedIpftMatrixCell(null);
@@ -6804,7 +6740,6 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           >
                             উভয় তালিকা (ফেল ও অনুপস্থিত) দেখুন
                           </button>
-                        )}
                       </div>
                     )}
 
@@ -7089,12 +7024,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     ? 'bg-slate-100 text-slate-700 border-slate-300'
                                     : 'bg-slate-800 text-slate-200 border-slate-700'
                                 }`}>
-                                  ম্যাট্রিক্স: {padIpftTwoDigits(ipftCategoryNominalData.matrixCount)} · নমিনাল: {ipftCategoryNominalData.items.length} জন
+                                  {ipftCategoryNominalData.items.length} জন
                                 </span>
                               </div>
-                              <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                                {IPFT_MATRIX_COLUMN_META[selectedIpftMatrixCell.column].description}
-                              </p>
                             </div>
 
                             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
@@ -7360,16 +7292,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         ? 10
                                         : 9
                                     }
-                                    className={`py-10 text-center text-xs ${
+                                    className={`py-8 text-center text-xs ${
                                       isLight ? 'text-slate-500' : 'text-slate-400'
                                     }`}
                                   >
-                                    {selectedIpftMatrixCell.column === 'catC' ||
-                                    selectedIpftMatrixCell.column === 'over45'
-                                      ? `ম্যাট্রিক্সে ${padIpftTwoDigits(
-                                          ipftCategoryNominalData.matrixCount
-                                        )} জন নির্ধারিত আছে — উপরে "+ যুক্ত" বাটনে ক্লিক করে ডাটাবেজ থেকে সদস্য ট্যাগ করুন।`
-                                      : 'এই ক্যাটাগরীতে কোনো সদস্য পাওয়া যায়নি।'}
+                                    কোনো সদস্য পাওয়া যায়নি।
                                   </td>
                                 </tr>
                               ) : (
@@ -7378,10 +7305,12 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     key={item.key}
                                     className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}
                                   >
-                                    <td className="py-2 px-3 text-center font-semibold">
+                                    <td className="py-2.5 px-3 text-center font-mono text-[11px] text-slate-500">
                                       {toBanglaDigits(idx + 1)}।
                                     </td>
-                                    <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">
+                                    <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${
+                                      isLight ? 'text-emerald-700' : 'text-emerald-400'
+                                    }`}>
                                       {item.snkNo}
                                     </td>
                                     <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
@@ -7486,16 +7415,20 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                             isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
                           }`}>
                             <div className={`px-4 py-3 border-b space-y-2.5 ${
-                              isLight ? 'bg-rose-50/50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                              isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/60 border-slate-800'
                             }`}>
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                <div>
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                                     {buildIpftBanglaSectionTitles(activeIpftState.biannual).failedHeading}
                                   </h3>
-                                  <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                                    ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · মোট {toBanglaDigits(activeIpftState.failedList.length)} জন (প্রদর্শিত {toBanglaDigits(filteredIpftFailedList.length)} জন)
-                                  </p>
+                                  <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                                    isLight
+                                      ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                      : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                  }`}>
+                                    {toBanglaDigits(filteredIpftFailedList.length)} জন
+                                  </span>
                                 </div>
 
                                 {!isGuest && (
@@ -7505,7 +7438,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
                                   >
                                     <Plus className="w-3.5 h-3.5" />
-                                    <span>ফেল সদস্য যুক্ত করুন</span>
+                                    <span>ফেল সদস্য যুক্ত</span>
                                   </button>
                                 )}
                               </div>
@@ -7840,26 +7773,30 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                             isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
                           }`}>
                             <div className={`px-4 py-3 border-b space-y-2.5 ${
-                              isLight ? 'bg-amber-50/50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                              isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/60 border-slate-800'
                             }`}>
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                <div>
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                                     {buildIpftBanglaSectionTitles(activeIpftState.biannual).notAttendedHeading}
                                   </h3>
-                                  <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                                    ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · মোট {toBanglaDigits(activeIpftState.nonAttended.length)} জন (প্রদর্শিত {toBanglaDigits(filteredIpftNonAttended.length)} জন)
-                                  </p>
+                                  <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                                    isLight
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  }`}>
+                                    {toBanglaDigits(filteredIpftNonAttended.length)} জন
+                                  </span>
                                 </div>
 
                                 {!isGuest && (
                                   <button
                                     type="button"
                                     onClick={handleOpenAddIpftNaModal}
-                                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
                                   >
                                     <Plus className="w-3.5 h-3.5" />
-                                    <span>অনুপস্থিত সদস্য যুক্ত করুন</span>
+                                    <span>অনুপস্থিত সদস্য যুক্ত</span>
                                   </button>
                                 )}
                               </div>
@@ -7873,7 +7810,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     onClick={() => setIpftNaBtyFilter('All')}
                                     className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                       ipftNaBtyFilter === 'All'
-                                        ? 'bg-amber-600 text-white font-semibold'
+                                        ? 'bg-emerald-600 text-white font-semibold'
                                         : isLight
                                         ? 'text-slate-600 hover:text-slate-900'
                                         : 'text-slate-400 hover:text-slate-200'
@@ -7890,7 +7827,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         onClick={() => setIpftNaBtyFilter(isSel ? 'All' : b)}
                                         className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                           isSel
-                                            ? 'bg-amber-600 text-white font-semibold'
+                                            ? 'bg-emerald-600 text-white font-semibold'
                                             : isLight
                                             ? 'text-slate-600 hover:text-slate-900'
                                             : 'text-slate-400 hover:text-slate-200'
@@ -7911,7 +7848,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     placeholder="নাম, পদবী বা মন্তব্য..."
                                     value={ipftNaSearch}
                                     onChange={(e) => setIpftNaSearch(e.target.value)}
-                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-56 ${
+                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-56 ${
                                       isLight
                                         ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
                                         : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -8288,34 +8225,29 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                             <>
                               <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
                                 isLight
-                                  ? 'bg-sky-100 text-sky-900 border-sky-300'
-                                  : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                               }`}>
                                 DATE: {formatSpdStateDateDDMMYYYY(isEditingSpdMarchMatrix ? draftSpdMarchDate : activeSpdMarchState.date)}
                               </span>
                               <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
                                 isLight
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                  : 'bg-slate-800 text-slate-300 border-slate-700'
                               }`}>
-                                {activeSpdMarchTotalRow.atnd}/{activeSpdMarchTotalRow.present} অংশগ্রহণ · {activeSpdMarchState.nonAttended.length} অনুপস্থিত
+                                {activeSpdMarchTotalRow.atnd}/{activeSpdMarchTotalRow.present} · অনুপস্থিত {activeSpdMarchState.nonAttended.length}
                               </span>
                             </>
                           ) : (
                             <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
                               isLight
-                                ? 'bg-sky-100 text-sky-900 border-sky-300'
-                                : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                             }`}>
-                              {spdMarchFilterCounts.totalDoneSoldiers} জন সম্পন্ন · {spdMarchFilterCounts.totalMarchesInYear} বার
+                              {spdMarchFilterCounts.totalDoneSoldiers} জন · {spdMarchFilterCounts.totalMarchesInYear} বার
                             </span>
                           )}
                         </div>
-                        <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          {showOfficialSpdState
-                            ? `১০ মিডিয়াম রেজিমেন্ট আর্টিলারি — ব্যাটারীভিত্তিক স্প্রীড মার্চ স্টেট ও অংশগ্রহণ না করা পার্টির নামীয় তালিকা`
-                            : `${selectedSpdMarchYear} সালে প্রতিটি সৈনিক কতবার ${activeModCfg.label} সম্পন্ন করেছে তার বাৎসরিক হিসাব`}
-                        </p>
                       </div>
 
                       {!isGrenMod && (
@@ -8328,7 +8260,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               onClick={() => setSpdMarchViewMode('state')}
                               className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
                                 spdMarchViewMode === 'state'
-                                  ? 'bg-sky-600 text-white shadow-xs'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
                                   : isLight
                                   ? 'text-slate-600 hover:text-slate-900'
                                   : 'text-slate-400 hover:text-slate-200'
@@ -8341,7 +8273,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               onClick={() => setSpdMarchViewMode('groups')}
                               className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
                                 spdMarchViewMode === 'groups'
-                                  ? 'bg-sky-600 text-white shadow-xs'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
                                   : isLight
                                   ? 'text-slate-600 hover:text-slate-900'
                                   : 'text-slate-400 hover:text-slate-200'
@@ -8431,7 +8363,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                             onClick={() => handleSelectSpdMarchYear(selectedModule!, yr)}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                               isSel
-                                ? 'bg-sky-600 text-white border-sky-500 font-semibold'
+                                ? 'bg-emerald-600 text-white border-emerald-500 font-semibold'
                                 : isLight
                                 ? 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                                 : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
@@ -8439,7 +8371,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           >
                             <span>{yr}</span>
                             <span className={`text-[10px] ${
-                              isSel ? 'text-sky-100' : isLight ? 'text-slate-500' : 'text-slate-400'
+                              isSel ? 'text-emerald-100' : isLight ? 'text-slate-500' : 'text-slate-400'
                             }`}>
                               ({yrBadgeCount})
                             </span>
@@ -8546,7 +8478,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               disabled={isGuest}
                               value={isEditingSpdMarchMatrix ? draftSpdMarchDate : activeSpdMarchState.date}
                               onChange={(e) => handleSpdMarchStateDateChange(e.target.value)}
-                              className={`px-2 py-1 rounded border text-[11px] font-mono focus:outline-none focus:border-sky-500 ${
+                              className={`px-2 py-1 rounded border text-[11px] font-mono focus:outline-none focus:border-emerald-500 ${
                                 isLight
                                   ? 'bg-white border-slate-300 text-slate-800'
                                   : 'bg-slate-900 border-slate-700 text-slate-200'
@@ -8600,8 +8532,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                   onClick={handleStartEditSpdMarchMatrix}
                                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer ${
                                     isLight
-                                      ? 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300'
-                                      : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/30'
+                                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                                      : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
                                   }`}
                                 >
                                   <Edit3 className="w-3 h-3" />
@@ -8612,31 +8544,26 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           )}
                         </div>
 
-                        {!isEditingSpdMarchMatrix && (
-                          <div className={`px-4 py-1.5 border-b text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                        {!isEditingSpdMarchMatrix && selectedSpdMarchMatrixCell !== null && (
+                          <div className={`px-4 py-1.5 border-b text-[11px] flex items-center justify-end ${
                             isLight
-                              ? 'bg-sky-50/60 border-slate-200 text-sky-900'
-                              : 'bg-sky-500/5 border-slate-800 text-sky-300/90'
+                              ? 'bg-slate-50 border-slate-200'
+                              : 'bg-slate-950/50 border-slate-800'
                           }`}>
-                            <span>
-                              যেকোনো সংখ্যা বক্সে ক্লিক করলে নিচে সেই ক্যাটাগরীর নমিনাল তালিকা দেখাবে।
-                            </span>
-                            {selectedSpdMarchMatrixCell !== null && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedSpdMarchMatrixCell(null);
-                                  setSpdMarchNaBtyFilter('All');
-                                }}
-                                className={`px-2 py-0.5 rounded font-semibold border cursor-pointer transition-colors ${
-                                  isLight
-                                    ? 'bg-white border-sky-300 text-sky-800 hover:bg-sky-100'
-                                    : 'bg-slate-900 border-sky-500/40 text-sky-300 hover:bg-sky-500/20'
-                                }`}
-                              >
-                                অনুপস্থিত তালিকা (NOT ATND) দেখুন
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSpdMarchMatrixCell(null);
+                                setSpdMarchNaBtyFilter('All');
+                              }}
+                              className={`px-2 py-0.5 rounded font-semibold border cursor-pointer transition-colors ${
+                                isLight
+                                  ? 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                                  : 'bg-slate-900 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/20'
+                              }`}
+                            >
+                              অনুপস্থিত তালিকা (NOT ATND) দেখুন
+                            </button>
                           </div>
                         )}
 
@@ -8960,8 +8887,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     </h3>
                                     <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
                                       isLight
-                                        ? 'bg-sky-100 text-sky-900 border-sky-300'
-                                        : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                     }`}>
                                       {selectedSpdMarchMatrixCell.battery === 'All'
                                         ? 'সব ব্যাটারী (Total)'
@@ -8972,12 +8899,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         ? 'bg-slate-100 text-slate-700 border-slate-300'
                                         : 'bg-slate-800 text-slate-200 border-slate-700'
                                     }`}>
-                                      ম্যাট্রিক্স: {padSpdTwoDigits(spdMarchCategoryNominalData.matrixCount)} · নমিনাল: {spdMarchCategoryNominalData.items.length} জন
+                                      {spdMarchCategoryNominalData.items.length} জন
                                     </span>
                                   </div>
-                                  <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                                    {SPD_MARCH_MATRIX_COLUMN_META[selectedSpdMarchMatrixCell.column].description}
-                                  </p>
                                 </div>
 
                                 <div className="flex items-center gap-1.5 flex-wrap shrink-0">
@@ -9099,7 +9023,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
                                       value={spdMarchQuickTagSearch}
                                       onChange={(e) => setSpdMarchQuickTagSearch(e.target.value)}
-                                      className={`w-full px-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-sky-500 ${
+                                      className={`w-full px-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 ${
                                         isLight
                                           ? 'bg-white border-slate-300 text-slate-900'
                                           : 'bg-slate-950 border-slate-700 text-white'
@@ -9157,7 +9081,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     }
                                     className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                       selectedSpdMarchMatrixCell.battery === 'All'
-                                        ? 'bg-sky-600 text-white font-semibold'
+                                        ? 'bg-emerald-600 text-white font-semibold'
                                         : isLight
                                         ? 'text-slate-600 hover:text-slate-900'
                                         : 'text-slate-400 hover:text-slate-200'
@@ -9184,7 +9108,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         }
                                         className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                           isSel
-                                            ? 'bg-sky-600 text-white font-semibold'
+                                            ? 'bg-emerald-600 text-white font-semibold'
                                             : isLight
                                             ? 'text-slate-600 hover:text-slate-900'
                                             : 'text-slate-400 hover:text-slate-200'
@@ -9205,7 +9129,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     placeholder="সেনা নং, পদবী বা নাম খুঁজুন..."
                                     value={spdMarchCatSearch}
                                     onChange={(e) => setSpdMarchCatSearch(e.target.value)}
-                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-sky-500 w-full xl:w-56 ${
+                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-56 ${
                                       isLight
                                         ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
                                         : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -9254,21 +9178,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                             ? 10
                                             : 9
                                         }
-                                        className={`py-10 text-center text-xs ${
+                                        className={`py-8 text-center text-xs ${
                                           isLight ? 'text-slate-500' : 'text-slate-400'
                                         }`}
                                       >
-                                        {selectedSpdMarchMatrixCell.column === 'catC' ||
-                                        selectedSpdMarchMatrixCell.column === 'exempted' ||
-                                        selectedSpdMarchMatrixCell.column === 'over45'
-                                          ? `ম্যাট্রিক্সে ${padSpdTwoDigits(
-                                              spdMarchCategoryNominalData.matrixCount
-                                            )} জন নির্ধারিত আছে — উপরে "+ যুক্ত" বাটনে ক্লিক করে ডাটাবেজ থেকে সদস্য ট্যাগ করুন।`
-                                          : selectedSpdMarchMatrixCell.column.startsWith('summary')
-                                          ? `ম্যাট্রিক্সে ${padSpdTwoDigits(
-                                              spdMarchCategoryNominalData.matrixCount
-                                            )} জন নির্ধারিত আছে — "তারিখ ভিত্তিক" ট্যাবে তারিখ-ভিত্তিক স্প্রীড মার্চ রেকর্ড যুক্ত করলে এখানে নামীয় তালিকা দেখাবে।`
-                                          : 'এই ক্যাটাগরীতে কোনো সদস্য পাওয়া যায়নি।'}
+                                        কোনো সদস্য পাওয়া যায়নি।
                                       </td>
                                     </tr>
                                   ) : (
@@ -9277,24 +9191,26 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         key={item.key}
                                         className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}
                                       >
-                                        <td className="py-2 px-3 text-center font-semibold">
+                                        <td className="py-2.5 px-3 text-center font-mono text-[11px] text-slate-500">
                                           {toBanglaDigits(idx + 1)}।
                                         </td>
-                                        <td className="py-2 px-3 font-mono font-bold text-amber-500 whitespace-nowrap">
+                                        <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${
+                                          isLight ? 'text-emerald-700' : 'text-emerald-400'
+                                        }`}>
                                           {item.snkNo}
                                         </td>
-                                        <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                                        <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                                           {item.person?.batch || '—'}
                                         </td>
-                                        <td className="py-2 px-3 whitespace-nowrap">
+                                        <td className="py-2.5 px-3 whitespace-nowrap">
                                           <RankBadge rank={item.rk} trade={item.trade} size="sm" />
                                         </td>
-                                        <td className="py-2 px-3">
+                                        <td className="py-2.5 px-3">
                                           {item.person ? (
                                             <button
                                               type="button"
                                               onClick={() => onViewDossier(item.person!)}
-                                              className={`hover:text-sky-500 hover:underline font-medium text-left cursor-pointer ${
+                                              className={`hover:text-emerald-500 hover:underline font-medium text-left cursor-pointer ${
                                                 isLight ? 'text-slate-900' : 'text-white'
                                               }`}
                                             >
@@ -9384,23 +9300,27 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/60 border-slate-800'
                             }`}>
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                <div>
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                                    স্প্রীড মার্চ অংশগ্রহণ না করা পার্টির নামীয় তালিকা ({toBanglaDigits(activeSpdMarchState.nonAttended.length)} জন)
+                                    স্প্রীড মার্চ অংশগ্রহণ না করা পার্টির নামীয় তালিকা
                                   </h3>
-                                  <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                                    ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · ক্র/নং, পদবী, নাম, ব্যাটারী, না করার কারন, অবস্থান ও মন্তব্য
-                                  </p>
+                                  <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                                    isLight
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  }`}>
+                                    {toBanglaDigits(filteredSpdMarchNonAttended.length)} জন
+                                  </span>
                                 </div>
 
                                 {!isGuest && (
                                   <button
                                     type="button"
                                     onClick={handleOpenAddSpdMarchNaModal}
-                                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
                                   >
                                     <Plus className="w-3.5 h-3.5" />
-                                    <span>অনুপস্থিত সদস্য যুক্ত করুন</span>
+                                    <span>অনুপস্থিত সদস্য যুক্ত</span>
                                   </button>
                                 )}
                               </div>
@@ -9414,7 +9334,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     onClick={() => setSpdMarchNaBtyFilter('All')}
                                     className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                       spdMarchNaBtyFilter === 'All'
-                                        ? 'bg-amber-600 text-white font-semibold'
+                                        ? 'bg-emerald-600 text-white font-semibold'
                                         : isLight
                                         ? 'text-slate-600 hover:text-slate-900'
                                         : 'text-slate-400 hover:text-slate-200'
@@ -9431,7 +9351,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                         onClick={() => setSpdMarchNaBtyFilter(isSel ? 'All' : b)}
                                         className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                           isSel
-                                            ? 'bg-amber-600 text-white font-semibold'
+                                            ? 'bg-emerald-600 text-white font-semibold'
                                             : isLight
                                             ? 'text-slate-600 hover:text-slate-900'
                                             : 'text-slate-400 hover:text-slate-200'
@@ -9452,7 +9372,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     placeholder="নাম, পদবী, কারন বা অবস্থান..."
                                     value={spdMarchNaSearch}
                                     onChange={(e) => setSpdMarchNaSearch(e.target.value)}
-                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-56 ${
+                                    className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-56 ${
                                       isLight
                                         ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
                                         : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -9617,7 +9537,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() => onViewDossier(linkedPerson)}
-                                                className={`hover:text-sky-500 hover:underline cursor-pointer text-left font-medium ${
+                                                className={`hover:text-emerald-500 hover:underline cursor-pointer text-left font-medium ${
                                                   isLight ? 'text-slate-900' : 'text-white'
                                                 }`}
                                                 title={`${linkedPerson.snkNo} — ডসিয়ার দেখতে ক্লিক করুন`}
@@ -9746,7 +9666,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                   onClick={() => setBtyFilter(b)}
                                   className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                     btyFilter === b
-                                      ? 'bg-sky-600 text-white font-semibold shadow-xs'
+                                      ? 'bg-emerald-600 text-white font-semibold shadow-xs'
                                       : isLight
                                       ? 'text-slate-600 hover:text-slate-900'
                                       : 'text-slate-400 hover:text-slate-200'
@@ -9764,10 +9684,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                   setNewSpdDateInput(getDefaultDateForSpdMarchYear(selectedSpdMarchYear));
                                   setIsSpdGroupModalOpen(true);
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                               >
                                 <Plus className="w-3.5 h-3.5" />
-                                <span>নতুন গ্রুপ তৈরি</span>
+                                <span>নতুন গ্রুপ</span>
                               </button>
                             )}
                           </div>
@@ -9781,7 +9701,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               placeholder="সেনা নং বা নাম লিখুন..."
                               value={searchQuery}
                               onChange={(e) => setSearchQuery(e.target.value)}
-                              className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-sky-500 w-full xl:w-52 ${
+                              className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-52 ${
                                 isLight
                                   ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
                                   : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -9813,14 +9733,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                             }`}>
                               <p className="font-medium">
                                 {spdMarchCountFilter === 'All'
-                                  ? `${selectedSpdMarchYear} সালে এখনো কোনো তারিখ গ্রুপ বা রেকর্ড পাওয়া যায়নি।`
-                                  : `${selectedSpdMarchYear} সালে নির্ধারিত ফিল্টার অনুযায়ী কোনো সৈনিক পাওয়া যায়নি।`}
+                                  ? `${selectedSpdMarchYear} সালে কোনো রেকর্ড পাওয়া যায়নি।`
+                                  : 'নির্ধারিত ফিল্টার অনুযায়ী কোনো সৈনিক পাওয়া যায়নি।'}
                               </p>
-                              {!isGuest && spdMarchCountFilter === 'All' && (
-                                <p className="text-[11px] opacity-80">
-                                  উপরের &ldquo;নতুন গ্রুপ তৈরি&rdquo; বাটনে ক্লিক করে তারিখ ভিত্তিক গ্রুপ তৈরি করুন এবং নিচে সৈনিক যুক্ত করুন।
-                                </p>
-                              )}
                             </div>
                           ) : (
                             spdMarchDateGroups.map((group) => {
@@ -9853,7 +9768,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       ) : (
                                         <ChevronDown className={`w-4 h-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
                                       )}
-                                      <Calendar className="w-4 h-4 text-sky-500 shrink-0" />
+                                      <Calendar className="w-4 h-4 text-emerald-500 shrink-0" />
                                       <span className={`text-sm font-bold tracking-tight ${
                                         isLight ? 'text-slate-900' : 'text-white'
                                       }`}>
@@ -9861,8 +9776,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       </span>
                                       <span className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
                                         isLight
-                                          ? 'bg-sky-50 text-sky-800 border-sky-200'
-                                          : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                       }`}>
                                         {group.records.length} জন
                                       </span>
@@ -10111,8 +10026,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                                   }`}>
                                                     {idx + 1}
                                                   </td>
-                                                  <td className={`py-2 px-3 font-mono font-bold ${
-                                                    isLight ? 'text-sky-700' : 'text-sky-400'
+                                                  <td className={`py-2.5 px-3 font-mono font-bold ${
+                                                    isLight ? 'text-emerald-700' : 'text-emerald-400'
                                                   }`}>
                                                     {item.snkNo}
                                                   </td>
@@ -10240,22 +10155,19 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       </h2>
                       <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
                         isLight
-                          ? 'bg-amber-100 text-amber-900 border-amber-300'
-                          : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                       }`}>
                         DATE: {formatRetDateDDMMYYYY(isEditingRetMatrix ? draftRetDate : activeRetState.date)}
                       </span>
                       <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border ${
                         isLight
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          ? 'bg-slate-100 text-slate-700 border-slate-200'
+                          : 'bg-slate-800 text-slate-300 border-slate-700'
                       }`}>
-                        {activeRetTotalRow.atnd}/{activeRetTotalRow.present} উপস্থিত · {activeRetState.nonAttended.length} অনুপস্থিত
+                        {activeRetTotalRow.atnd}/{activeRetTotalRow.present} · অনুপস্থিত {activeRetState.nonAttended.length}
                       </span>
                     </div>
-                    <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      {selectedRetYear} সালের প্রস্তুতি মূল্যায়ন পরীক্ষা (RET) — ব্যাটারীভিত্তিক স্টেট ও অংশগ্রহণ না করা পার্টির নামীয় তালিকা
-                    </p>
                   </div>
 
                   <div className="flex items-center gap-1.5 flex-wrap shrink-0">
@@ -10315,7 +10227,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           onClick={() => handleSelectRetYear(yr)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                             isSel
-                              ? 'bg-amber-600 text-white border-amber-500 font-semibold'
+                              ? 'bg-emerald-600 text-white border-emerald-500 font-semibold'
                               : isLight
                               ? 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                               : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
@@ -10323,7 +10235,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                         >
                           <span>{yr}</span>
                           <span className={`text-[10px] ${
-                            isSel ? 'text-amber-100' : isLight ? 'text-slate-500' : 'text-slate-400'
+                            isSel ? 'text-emerald-100' : isLight ? 'text-slate-500' : 'text-slate-400'
                           }`}>
                             ({yrEntries})
                           </span>
@@ -10340,26 +10252,26 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       onClick={() => setRetViewMode('state')}
                       className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
                         retViewMode === 'state'
-                          ? 'bg-amber-600 text-white shadow-xs'
+                          ? 'bg-emerald-600 text-white shadow-xs'
                           : isLight
                           ? 'text-slate-600 hover:text-slate-900'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      RET State ও অনুপস্থিত তালিকা
+                      RET State শিট
                     </button>
                     <button
                       type="button"
                       onClick={() => setRetViewMode('boards')}
                       className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
                         retViewMode === 'boards'
-                          ? 'bg-amber-600 text-white shadow-xs'
+                          ? 'bg-emerald-600 text-white shadow-xs'
                           : isLight
                           ? 'text-slate-600 hover:text-slate-900'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      বোর্ড ও ফলাফল রেকর্ড ({retBoardsInSelectedYear.length})
+                      বোর্ড ও রেকর্ড ({retBoardsInSelectedYear.length})
                     </button>
                   </div>
                 </div>
@@ -10454,7 +10366,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           disabled={isGuest}
                           value={isEditingRetMatrix ? draftRetDate : activeRetState.date}
                           onChange={(e) => handleRetStateDateChange(e.target.value)}
-                          className={`px-2 py-1 rounded border text-[11px] font-mono focus:outline-none focus:border-amber-500 ${
+                          className={`px-2 py-1 rounded border text-[11px] font-mono focus:outline-none focus:border-emerald-500 ${
                             isLight
                               ? 'bg-white border-slate-300 text-slate-800'
                               : 'bg-slate-900 border-slate-700 text-slate-200'
@@ -10508,8 +10420,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               onClick={handleStartEditRetMatrix}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer ${
                                 isLight
-                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
-                                  : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
                               }`}
                             >
                               <Edit3 className="w-3 h-3" />
@@ -10520,29 +10432,23 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       )}
                     </div>
 
-                    {/* Subtle interactive drill-down hint */}
-                    {!isEditingRetMatrix && (
-                      <div className={`px-4 py-1.5 border-b text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                    {!isEditingRetMatrix && selectedRetMatrixCell.column !== 'notAtnd' && (
+                      <div className={`px-4 py-1.5 border-b text-[11px] flex items-center justify-end ${
                         isLight
-                          ? 'bg-amber-50/60 border-slate-200 text-amber-900'
-                          : 'bg-amber-500/5 border-slate-800 text-amber-300/90'
+                          ? 'bg-slate-50 border-slate-200'
+                          : 'bg-slate-950/50 border-slate-800'
                       }`}>
-                        <span>
-                          যেকোনো সংখ্যা বক্সে ক্লিক করলে নিচে সেই ক্যাটাগরীর নমিনাল তালিকা দেখাবে।
-                        </span>
-                        {selectedRetMatrixCell.column !== 'notAtnd' && (
-                          <button
-                            type="button"
-                            onClick={() => handleSelectRetMatrixCell('All', 'notAtnd')}
-                            className={`px-2 py-0.5 rounded font-semibold border cursor-pointer transition-colors ${
-                              isLight
-                                ? 'bg-white border-amber-300 text-amber-800 hover:bg-amber-100'
-                                : 'bg-slate-900 border-amber-500/40 text-amber-300 hover:bg-amber-500/20'
-                            }`}
-                          >
-                            NOT ATND তালিকা ({activeRetState.nonAttended.length}) দেখুন
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleSelectRetMatrixCell('All', 'notAtnd')}
+                          className={`px-2 py-0.5 rounded font-semibold border cursor-pointer transition-colors ${
+                            isLight
+                              ? 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                              : 'bg-slate-900 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/20'
+                          }`}
+                        >
+                          NOT ATND তালিকা ({activeRetState.nonAttended.length}) দেখুন
+                        </button>
                       </div>
                     )}
 
@@ -10802,23 +10708,27 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/60 border-slate-800'
                         }`}>
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div>
+                            <div className="flex items-center gap-2 flex-wrap">
                               <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                                 আরইটি অংশগ্রহণ না করা পার্টির নামীয় তালিকা
                               </h3>
-                              <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                                ১০ মিডিয়াম রেজিমেন্ট আর্টিলারি · মোট {toBanglaDigits(activeRetState.nonAttended.length)} জন (প্রদর্শিত {toBanglaDigits(filteredRetNonAttended.length)} জন)
-                              </p>
+                              <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                                isLight
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              }`}>
+                                {toBanglaDigits(filteredRetNonAttended.length)} জন
+                              </span>
                             </div>
 
                             {!isGuest && (
                               <button
                                 type="button"
                                 onClick={handleOpenAddRetNaModal}
-                                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
                               >
                                 <Plus className="w-3.5 h-3.5" />
-                                <span>অনুপস্থিত সদস্য যুক্ত করুন</span>
+                                <span>অনুপস্থিত সদস্য যুক্ত</span>
                               </button>
                             )}
                           </div>
@@ -10835,7 +10745,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 }}
                                 className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                   retNaBtyFilter === 'All'
-                                    ? 'bg-amber-600 text-white font-semibold'
+                                    ? 'bg-emerald-600 text-white font-semibold'
                                     : isLight
                                     ? 'text-slate-600 hover:text-slate-900'
                                     : 'text-slate-400 hover:text-slate-200'
@@ -10856,7 +10766,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     }}
                                     className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                       isSel
-                                        ? 'bg-amber-600 text-white font-semibold'
+                                        ? 'bg-emerald-600 text-white font-semibold'
                                         : isLight
                                         ? 'text-slate-600 hover:text-slate-900'
                                         : 'text-slate-400 hover:text-slate-200'
@@ -10877,7 +10787,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 placeholder="নাম, পদবী, অবস্থান বা মন্তব্য..."
                                 value={retNaSearch}
                                 onChange={(e) => setRetNaSearch(e.target.value)}
-                                className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-56 ${
+                                className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-56 ${
                                   isLight
                                     ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
                                     : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -11046,7 +10956,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                           <button
                                             type="button"
                                             onClick={() => onViewDossier(linkedPerson)}
-                                            className={`hover:text-amber-500 hover:underline cursor-pointer text-left ${
+                                            className={`hover:text-emerald-500 hover:underline cursor-pointer text-left ${
                                               entry.isBold ? 'font-bold' : 'font-medium'
                                             } ${isLight ? 'text-slate-900' : 'text-white'}`}
                                             title={`${linkedPerson.snkNo} — ডসিয়ার দেখতে ক্লিক করুন`}
@@ -11167,8 +11077,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 </h3>
                                 <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
                                   isLight
-                                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                 }`}>
                                   {selectedRetMatrixCell.battery === 'All'
                                     ? 'সব ব্যাটারী (Total)'
@@ -11179,12 +11089,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     ? 'bg-slate-100 text-slate-700 border-slate-300'
                                     : 'bg-slate-800 text-slate-200 border-slate-700'
                                 }`}>
-                                  ম্যাট্রিক্স: {padRetTwoDigits(retCategoryNominalData.matrixCount)} · নমিনাল: {retCategoryNominalData.items.length} জন
+                                  {retCategoryNominalData.items.length} জন
                                 </span>
                               </div>
-                              <p className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                                {RET_MATRIX_COLUMN_META[selectedRetMatrixCell.column].description}
-                              </p>
                             </div>
 
                             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
@@ -11295,7 +11202,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                   placeholder="সেনা নং বা নাম লিখে খুঁজুন..."
                                   value={retQuickTagSearch}
                                   onChange={(e) => setRetQuickTagSearch(e.target.value)}
-                                  className={`w-full px-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 ${
+                                  className={`w-full px-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 ${
                                     isLight
                                       ? 'bg-white border-slate-300 text-slate-900'
                                       : 'bg-slate-950 border-slate-700 text-white'
@@ -11351,7 +11258,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 }
                                 className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                   selectedRetMatrixCell.battery === 'All'
-                                    ? 'bg-amber-600 text-white font-semibold'
+                                    ? 'bg-emerald-600 text-white font-semibold'
                                     : isLight
                                     ? 'text-slate-600 hover:text-slate-900'
                                     : 'text-slate-400 hover:text-slate-200'
@@ -11378,7 +11285,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     }
                                     className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                                       isSel
-                                        ? 'bg-amber-600 text-white font-semibold'
+                                        ? 'bg-emerald-600 text-white font-semibold'
                                         : isLight
                                         ? 'text-slate-600 hover:text-slate-900'
                                         : 'text-slate-400 hover:text-slate-200'
@@ -11399,7 +11306,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 placeholder="সেনা নং, পদবী, নাম বা অবস্থান..."
                                 value={retCatSearch}
                                 onChange={(e) => setRetCatSearch(e.target.value)}
-                                className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-60 ${
+                                className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-60 ${
                                   isLight
                                     ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
                                     : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -11436,20 +11343,11 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                 <tr>
                                   <td
                                     colSpan={10}
-                                    className={`py-10 text-center text-xs space-y-1 ${
+                                    className={`py-8 text-center text-xs ${
                                       isLight ? 'text-slate-500' : 'text-slate-400'
                                     }`}
                                   >
-                                    <p>
-                                      এই ক্যাটাগরীতে ডাটাবেজ বা বোর্ড রেকর্ডে কোনো সদস্য পাওয়া যায়নি।
-                                    </p>
-                                    {(selectedRetMatrixCell.column === 'over45' ||
-                                      selectedRetMatrixCell.column === 'failed') &&
-                                      !isGuest && (
-                                        <p className="text-[11px] text-amber-500">
-                                          উপরের &ldquo;যুক্ত&rdquo; বাটনে ক্লিক করে সরাসরি এই তালিকায় সদস্য ট্যাগ করতে পারবেন।
-                                        </p>
-                                      )}
+                                    কোনো সদস্য পাওয়া যায়নি।
                                   </td>
                                 </tr>
                               ) : (
@@ -11460,30 +11358,30 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                       isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'
                                     }`}
                                   >
-                                    <td className={`py-2 px-3 text-center ${
+                                    <td className={`py-2.5 px-3 text-center font-mono text-[11px] ${
                                       isLight ? 'text-slate-500' : 'text-slate-400'
                                     }`}>
                                       {toBanglaDigits(idx + 1)}।
                                     </td>
-                                    <td className={`py-2 px-3 font-mono font-bold whitespace-nowrap ${
-                                      isLight ? 'text-amber-700' : 'text-amber-400'
+                                    <td className={`py-2.5 px-3 font-mono font-bold whitespace-nowrap ${
+                                      isLight ? 'text-emerald-700' : 'text-emerald-400'
                                     }`}>
                                       {item.snkNo}
                                     </td>
-                                    <td className={`py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
+                                    <td className={`py-2.5 px-2 text-center font-mono text-[11px] whitespace-nowrap ${
                                       isLight ? 'text-slate-700' : 'text-slate-300'
                                     }`}>
                                       {item.person?.batch || '—'}
                                     </td>
-                                    <td className="py-2 px-3 whitespace-nowrap">
+                                    <td className="py-2.5 px-3 whitespace-nowrap">
                                       <RankBadge rank={item.rk} trade={item.trade} size="sm" />
                                     </td>
-                                    <td className="py-2 px-3 font-medium">
+                                    <td className="py-2.5 px-3 font-medium">
                                       {item.person ? (
                                         <button
                                           type="button"
                                           onClick={() => onViewDossier(item.person!)}
-                                          className={`hover:text-amber-500 hover:underline cursor-pointer text-left font-medium ${
+                                          className={`hover:text-emerald-500 hover:underline cursor-pointer text-left font-medium ${
                                             isLight ? 'text-slate-900' : 'text-white'
                                           }`}
                                           title="সদস্যের পূর্ণাঙ্গ ডসিয়ার দেখুন"
@@ -11604,7 +11502,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                           onClick={() => setBtyFilter(b)}
                           className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
                             btyFilter === b
-                              ? 'bg-amber-600 text-white font-semibold shadow-xs'
+                              ? 'bg-emerald-600 text-white font-semibold shadow-xs'
                               : isLight
                               ? 'text-slate-600 hover:text-slate-900'
                               : 'text-slate-400 hover:text-slate-200'
@@ -11619,10 +11517,10 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       <button
                         type="button"
                         onClick={handleOpenNewRetBoardModal}
-                        className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>নতুন বোর্ড তৈরি</span>
+                        <span>নতুন বোর্ড</span>
                       </button>
                     )}
 
@@ -11651,7 +11549,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                       placeholder="সেনা নং বা নাম লিখুন..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-amber-500 w-full xl:w-52 ${
+                      className={`pl-8 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 w-full xl:w-52 ${
                         isLight
                           ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
                           : 'bg-slate-950 border-slate-800 text-slate-200 placeholder-slate-500'
@@ -11679,24 +11577,21 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                   ) : (
                     <div>
                       {!isGuest && (
-                        <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 border-b ${
-                          isLight ? 'bg-amber-50/70 border-slate-200' : 'bg-amber-500/5 border-slate-800'
+                        <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b ${
+                          isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'
                         }`}>
                           <div className={`text-xs font-medium ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                            {selectedRetYear} সালে RET-তে উপস্থিত হয়নি ({retNotAppearedPersonnel.length} জন) — সরাসরি বোর্ডে পাস/ফেল এন্ট্রি দিন:
+                            অনুপস্থিত ({retNotAppearedPersonnel.length} জন)
                           </div>
                           {retBoardsInSelectedYear.length > 0 && (
                             <div className="flex items-center gap-2">
-                              <label className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                                বোর্ড:
-                              </label>
                               <select
                                 value={retNotAppearedTargetBoardKey}
                                 onChange={(e) => setRetNotAppearedTargetBoardKey(e.target.value)}
-                                className={`px-2 py-1 rounded-lg border text-xs focus:outline-none focus:border-amber-500 ${
+                                className={`px-2 py-1 rounded-lg border text-xs focus:outline-none focus:border-emerald-500 ${
                                   isLight
                                     ? 'bg-white border-slate-300 text-slate-900'
-                                    : 'bg-slate-950 border-slate-700 text-slate-100'
+                                    : 'bg-slate-900 border-slate-700 text-slate-100'
                                 }`}
                               >
                                 {retBoardsInSelectedYear.map((b) => (
@@ -11751,7 +11646,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                     {idx + 1}
                                   </td>
                                   <td className={`py-2.5 px-3 font-mono font-bold ${
-                                    isLight ? 'text-amber-700' : 'text-amber-400'
+                                    isLight ? 'text-emerald-700' : 'text-emerald-400'
                                   }`}>
                                     {person.snkNo}
                                   </td>
@@ -11846,14 +11741,9 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                     }`}>
                       <p className="font-medium">
                         {retResultFilter === 'All' && !searchQuery.trim()
-                          ? `${selectedRetYear} সালে এখনো কোনো RET বোর্ড বা রেকর্ড পাওয়া যায়নি।`
-                          : `${selectedRetYear} সালে নির্ধারিত ফিল্টার অনুযায়ী কোনো RET ফলাফল পাওয়া যায়নি।`}
+                          ? `${selectedRetYear} সালে কোনো RET বোর্ড পাওয়া যায়নি।`
+                          : 'নির্ধারিত ফিল্টার অনুযায়ী কোনো ফলাফল পাওয়া যায়নি।'}
                       </p>
-                      {!isGuest && retResultFilter === 'All' && !searchQuery.trim() && (
-                        <p className="text-[11px] opacity-80">
-                          উপরের &ldquo;নতুন বোর্ড তৈরি&rdquo; বাটনে ক্লিক করে বোর্ড তৈরি করুন এবং প্রতিটি বোর্ডে সৈনিক যুক্ত করুন।
-                        </p>
-                      )}
                     </div>
                   ) : (
                     retBoardCards.map(({ board, records: boardRecs }) => {
@@ -11887,7 +11777,7 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                               ) : (
                                 <ChevronDown className={`w-4 h-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
                               )}
-                              <ClipboardList className="w-4 h-4 text-amber-500 shrink-0" />
+                              <ClipboardList className="w-4 h-4 text-emerald-500 shrink-0" />
                               <span className={`text-sm font-bold tracking-tight ${
                                 isLight ? 'text-slate-900' : 'text-white'
                               }`}>
@@ -12234,8 +12124,8 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                                           }`}>
                                             {idx + 1}
                                           </td>
-                                          <td className={`py-2 px-3 font-mono font-bold ${
-                                            isLight ? 'text-amber-700' : 'text-amber-400'
+                                          <td className={`py-2.5 px-3 font-mono font-bold ${
+                                            isLight ? 'text-emerald-700' : 'text-emerald-400'
                                           }`}>
                                             {item.snkNo}
                                           </td>
@@ -12379,9 +12269,6 @@ export const TrgStatePage: React.FC<TrgStatePageProps> = ({
                         {filteredRecords.length} জন
                       </span>
                     </div>
-                    <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      {activeModCfg.bengaliTitle} — {activeModCfg.description}
-                    </p>
                   </div>
 
                   {!isGuest && (
